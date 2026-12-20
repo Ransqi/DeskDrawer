@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using DeskDrawer.Models;
 using DeskDrawer.Services;
 using Microsoft.Win32;
@@ -179,6 +180,15 @@ public partial class SettingsWindow : Window
 
     private FolderConfig? SelectedFolder => FolderList.SelectedItem as FolderConfig;
 
+    private void FolderList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        // 只响应行内双击；点在空白处时 DataContext 不是文件夹配置
+        if (((FrameworkElement)e.OriginalSource).DataContext is FolderConfig cfg)
+        {
+            ShellService.OpenFolder(cfg.Directory);
+        }
+    }
+
     private void New_Click(object sender, RoutedEventArgs e)
     {
         App.Host.NewFolderDialog();
@@ -197,6 +207,7 @@ public partial class SettingsWindow : Window
         cfg.Directory = dialog.DirectoryPath;
         App.Host.ApplyFolderEdit(cfg);
         RefreshList();
+        }
     }
 
     private void Locate_Click(object sender, RoutedEventArgs e)

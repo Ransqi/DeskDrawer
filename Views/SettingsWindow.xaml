@@ -91,7 +91,9 @@
             <Button Content="定位" Click="Locate_Click" Margin="0,0,8,0" />
             <Button Content="从桌面移除" Click="Remove_Click" />
           </UniformGrid>
-          <ListView x:Name="FolderList" MinHeight="96" SelectionMode="Single">
+          <ListView x:Name="FolderList" MinHeight="96" SelectionMode="Single"
+                    MouseDoubleClick="FolderList_MouseDoubleClick"
+                    ToolTip="双击某一行，在资源管理器中打开对应的存储目录">
             <ListView.ItemContainerStyle>
               <Style TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}">
                 <!-- 自动化名称用显示名，读屏软件和 UI 自动化读到的就是文件夹名而不是类型名 -->
