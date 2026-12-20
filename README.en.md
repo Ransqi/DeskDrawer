@@ -52,7 +52,7 @@ Launching the app again (or double-clicking its tray icon) opens the Settings wi
 | What you want | How it's done |
 |---|---|
 | Gather many icons into one drawer | Rounded, translucent panels on the desktop; create as many as you like. **Drag** files, shortcuts, and folders from the desktop or Explorer **into a panel** to stow them |
-| Named areas that can grow and shrink | Right-click the title bar to rename; drag any of the 8 edges/corners to resize (sizes snap to whole icon columns); **collapse** into a small Android-style icon |
+| Named areas that can grow and shrink | Right-click the title bar to rename; drag any of the 8 edges/corners to resize freely with WYSIWYG sizing; while dragging or resizing, edges and center lines snap to other panels with visible guides (hold Alt to bypass); **collapse** into a small Android-style icon |
 | Start with Windows | An "auto-start with Windows" toggle writes to the current user's startup entries; no administrator rights needed |
 | Choose each drawer's storage folder | When creating a drawer, enter a name + folder (default under `Documents\Desktop Drawers\`), or bind any existing folder |
 | Cover / not cover the desktop | Each panel can be either **floating overlay** or **click-through** (panel stays visible, but clicks on blank areas fall through to the desktop) |
@@ -74,8 +74,8 @@ Launching the app again (or double-clicking its tray icon) opens the Settings wi
 
 | Action | Effect |
 |---|---|
-| Drag the title bar | Move the panel |
-| Drag any edge / corner | Resize; width and height snap to whole icon columns / rows |
+| Drag the title bar | Move the panel; within about 6px of another panel's edge / center line it snaps and shows a guide; hold Alt to bypass temporarily |
+| Drag any edge / corner | Resize freely; the dragged edge also snaps to other panels' edges / center lines, with no correction on release |
 | Double-click the title bar | Open the drawer's storage folder in File Explorer |
 | Click `˅` in the top-right (or "Collapse" in the panel menu) | Collapse into a small glass-style tile (a preview of up to 4 icons + the name centered below) |
 | Double-click the collapsed icon | Expand back to the previous size |
@@ -86,6 +86,14 @@ Launching the app again (or double-clicking its tray icon) opens the Settings wi
 
 Position, size, collapsed state, display mode, icon size, and background opacity are all saved automatically and restored on restart.
 "Remove from desktop" only removes the panel — files in the folder are **not deleted**.
+
+Snap rules:
+
+- Each panel exposes 6 alignment lines: left / right edge and horizontal center, top / bottom edge and vertical center. The two axes snap independently, nearest wins (at equal distance edge-to-edge beats edge-to-center, which beats center-to-center).
+- Placed end to end, the two window rectangles overlap by one 10px shadow margin so the visible gap is 10px; neither visible area nor resize grips cover the other panel.
+- Guides are 1px accent-colored solid lines spanning the visible extent of both panels: same-side edge alignment draws on the visible edge, end-to-end draws in the middle of the gap, center alignment draws on the center line.
+- Collapsed panels participate (they can snap and be snapped to); hidden panels do not. No overlap prevention, equal spacing, release correction, or screen-edge snapping.
+- The "Align with other panels while dragging or resizing" setting can be turned off, and holding Alt bypasses it temporarily.
 
 ### Icons
 
@@ -168,6 +176,7 @@ Right-click the tray icon → Settings, or launch the app again:
 - **Drag-in mode / drag-out mode**: global defaults (each drawer can override them in its own context menu).
 - **Defaults for new folders**: default folder, display mode, icon size — only affects folders created afterwards.
 - **Show hidden and system files**: applies to all panels immediately.
+- **Align with other panels while dragging or resizing**: magnetic snapping toggle, on by default; hold Alt to bypass temporarily.
 - **Folders on the desktop**: create, edit (rename / change folder), locate (briefly highlights the panel border), remove from desktop.
 
 The tray menu also has "Show / hide all panels" and an "Add to context menu" quick toggle — handy for temporarily clearing the desktop or giving demos.
@@ -234,7 +243,9 @@ Compress-Archive -Path publish\self-contained\DeskDrawer.exe -DestinationPath De
 
 ## Automated Verification
 
-`tools\verify.ps1` launches a test instance with its own data directory (your real settings are untouched) and checks, item by item: desktop layering, click-through, folder sync, double-click launch, rename, delete, collapse, context menu, drag-resize, **band-select, drag modes, shell context-menu integration, icon placement, per-target context menu, theme switching**, the Settings window, single instance, and the autostart entry; it writes screenshots to `tools\out\`.
+`tools\verify.ps1` launches a test instance with its own data directory (your real settings are untouched) and checks, item by item: desktop layering, click-through, folder sync, double-click launch, rename, delete, collapse, context menu, drag-resize, **magnetic snapping, band-select, drag modes, shell context-menu integration, icon placement, per-target context menu, theme switching**, the Settings window, single instance, and the autostart entry; it writes screenshots to `tools\out\`.
+
+The pure geometry behind magnetic snapping has its own check, `tools\snapcheck.cs` (`dotnet run --file tools/snapcheck.cs`, run by `tools\test.sh` right after the build): without opening any window it verifies snap positions, guide coordinates, and tie-breaking rules. The `snap` test in `verify.ps1` covers the settings toggle, drag / resize snapping, guide-window properties, and the temporary Alt bypass.
 
 ```powershell
 dotnet build -c Debug                 # build first
@@ -260,6 +271,7 @@ These involve real Explorer drag & drop and the shell context menu; after instal
 3. **Shell context menu**: right-click a file / folder / blank desktop area / blank area in an Explorer folder, confirm the "DeskDrawer ▸" submenu appears, and try each entry (multi-select a few files and try "Move to "xx""; right-click a folder's blank area and try "Put this folder on the desktop"). On Windows 11, click "Show more options" first.
 4. **Installer**: double-click to install → launch → uninstall from Control Panel → confirm the context-menu and autostart entries are removed and the drawer folders and user settings (`%APPDATA%\DeskDrawer`) are kept.
 5. **Themes**: toggle Windows light/dark mode in Windows Settings; the Settings window should follow (panels stay dark translucent).
+6. **Snap feel**: slow-dragging across an alignment line should feel natural (snap and break away); guide appear/disappear timing; holding Alt fully disables snapping; resizing snaps and never shrinks back on release; collapsed and click-through panels work as snap targets; dragging to a secondary monitor with a different scale; the settings toggle takes effect immediately; the Settings window still shows all four bottom buttons.
 
 ## Directory Structure
 
@@ -278,11 +290,12 @@ These involve real Explorer drag & drop and the shell context menu; after instal
 │   ├── WindowTheme.cs         Dark window title bars (DWM)
 │   ├── ContextMenuService.cs  Writing and cleaning up the shell context menu (HKCU)
 │   ├── RequestQueue.cs        Command-line request queue (second instance → main instance)
+│   ├── SnapEngine.cs          Pure geometry for magnetic snapping (snap positions and guides)
 │   └── NativeMethods.cs       Win32 interop
-├── Views/                     Panel windows (incl. band-select Selection part), Settings window, dialogs
+├── Views/                     Panel windows (incl. band-select Selection and snap parts), guide overlay, Settings window, dialogs
 ├── Themes/                    Controls.xaml control styles + Light/Dark theme colors
 ├── installer/DeskDrawer.nsi   NSIS install script
-└── tools/                     Icon generation, automated verification scripts (verify.ps1 / verify-package.ps1)
+└── tools/                     Icon generation, automated verification scripts (verify.ps1 / verify-package.ps1 / snapcheck.cs)
 ```
 
 ## Known Limitations
