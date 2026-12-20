@@ -5,6 +5,7 @@
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)
 ![.NET](https://img.shields.io/badge/.NET-10.0-purple)
 ![Release](https://img.shields.io/github/v/release/Ransqi/DeskDrawer)
+![License](https://img.shields.io/badge/license-MIT-blue)
 ![Made with GLM](https://img.shields.io/badge/Made%20with-GLM%205.4-6d5ce7)
 
 **本项目基于 [GLM 5.4](https://z.ai)（智谱 Z.ai）大模型制作**：功能设计、全部 C# / WPF / PowerShell 代码，以及自动化验证脚本，均由 GLM 5.4 驱动的 ZCode 编写完成。
@@ -303,4 +304,6 @@ C# + WPF（.NET 10），托盘使用 WinForms 的 `NotifyIcon`，没有其它依
 
 ## 许可证
 
-本项目尚未附加开源许可证（默认保留所有权利）。如需在自有项目中使用，请先与作者确认。
+本项目采用 [MIT 许可证](LICENSE) 开源：任何人可以自由地使用、复制、修改、分发本项目（包括商业用途），唯一要求是保留原始的版权与许可声明。软件按"现状"提供，不含任何担保。
+
+**关于 Rainmeter**：本项目只是借鉴了 [Rainmeter](https://github.com/rainmeter/rainmeter)（GPL v2）处理桌面层级的**思路**——实现是独立编写的 C# 代码，仅使用公开文档化的 Win32 API，未复制其任何源码。根据版权法"保护表达、不保护思想"的原则，这不构成 GPL 意义上的衍生作品，因此本项目可以自由选择许可证。
