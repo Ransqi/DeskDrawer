@@ -148,8 +148,12 @@ function Move-ToFreeSpot([IntPtr]$panel) {
     return $false
 }
 
-Get-Process DeskDrawer -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep -Milliseconds 800
+# 上一次生成可能留下一个使用同一数据目录的实例：只让它退出，不碰用户自己的实例
+$stale = @(Get-CimInstance Win32_Process -Filter "Name='DeskDrawer.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($data) })
+if ($stale.Count -gt 0) {
+    Start-Process -FilePath $exe -ArgumentList "--data-dir `"$data`" --exit" -Wait | Out-Null
+    Start-Sleep -Milliseconds 800
+}
 $script:Proc = Start-Process -FilePath $exe -ArgumentList "--data-dir `"$data`"" -PassThru
 Start-Sleep -Seconds 5
 
@@ -266,7 +270,8 @@ if ($settings -ne [IntPtr]::Zero) {
 
 # ---------- 6) 退出 ----------
 Start-Process -FilePath $exe -ArgumentList "--data-dir `"$data`" --exit" -Wait | Out-Null
-Get-Process DeskDrawer -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+# 兜底：媒体实例还没退就只结束它自己（按命令行里的数据目录认），不动其它实例
+Get-CimInstance Win32_Process -Filter "Name='DeskDrawer.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($data) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
 # ---------- 7) 合成框选 GIF（WPF 编码 + 字节级帧延迟修补） ----------
 if ($frames.Count -ge 3) {
