@@ -68,8 +68,9 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     private Point _dragOutOrigin;
     private bool _draggingOut;
     private bool _oleDragOver;
-    // 拖的是本面板自己的条目、并且落回了本面板：只调整图标位置，不做文件操作（见 Window_Drop）
-    private bool _rearranged;
+    // 拖的是本面板自己的条目、并且落回了本面板：落放已由本面板自己处理（重排图标或移入子文件夹），
+    // 不走外部落放，也不在 DoDragDrop 返回 Move 后"补全移动"删原文件（见 Window_Drop）
+    private bool _selfDropHandled;
 
     private bool _transparent;
     private int _openMenus;
@@ -945,14 +946,14 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         // 为防个别目标随意返回 Move，原文件进回收站而不是直接删除。
         var ctrlAfter = IsKeyDown(Native.VK_CONTROL);
         var shiftAfter = IsKeyDown(Native.VK_SHIFT);
-        // 拖回自己面板只是调整了图标位置，原文件必须原样保留
-        var completeToMove = !_rearranged
+        // 拖回自己面板：重排图标或移入子文件夹都由面板自己完成，原文件已处理妥当，不能再删
+        var completeToMove = !_selfDropHandled
                              && ((effect & DragDropEffects.Move) != 0
                                  || ((effect & DragDropEffects.Copy) != 0
                                      && DragOutAction == DropAction.Move
                                      && !ctrlAfter && !shiftAfter
                                      && DroppedOnShellFileView()));
-        _rearranged = false;
+        _selfDropHandled = false;
         if (completeToMove)
         {
             var leftovers = dragged.Where(i => File.Exists(i.FullPath)).Select(i => i.FullPath).ToArray();
@@ -1528,14 +1529,34 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     private void UpdateDragFeedback(DragEventArgs e)
     {
+        var paths = GetDragPaths(e);
+        var (folder, refused) = paths is { Length: > 0 } ? ResolveDropFolder(paths, e) : (null, false);
+        if (refused)
+        {
+            // 目标是被拖条目自己或其后代：拒绝落放，提示与高亮一并收起
+            e.Effects = DragDropEffects.None;
+            DropCell.Visibility = Visibility.Collapsed;
+            DropHint.Visibility = Visibility.Collapsed;
+            return;
+        }
         var action = ResolveDropAction(e);
         e.Effects = EffectFor(e.AllowedEffects, action);
+        if (folder != null)
+        {
+            // 外部拖拽悬在子文件夹图标上：落点跟着变成该文件夹（与资源管理器一致），高亮其所在格
+            ShowDropCell(folder.Col, folder.Row);
+        }
+        else
+        {
+            DropCell.Visibility = Visibility.Collapsed;
+        }
+        var targetName = folder?.DisplayName ?? _cfg.Name;
         DropHintText.Text = action switch
         {
-            DropAction.Move => $"移动到「{_cfg.Name}」",
-            DropAction.Copy => $"复制到「{_cfg.Name}」",
-            DropAction.Ask => "松开鼠标后选择操作",
-            _ => $"在「{_cfg.Name}」中创建快捷方式",
+            DropAction.Move => $"移动到「{targetName}」",
+            DropAction.Copy => $"复制到「{targetName}」",
+            DropAction.Ask => folder != null ? $"松开鼠标后选择放入「{targetName}」的操作" : "松开鼠标后选择操作",
+            _ => $"在「{targetName}」中创建快捷方式",
         };
         DropHint.Visibility = Visibility.Visible;
     }
@@ -1544,7 +1565,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     {
         if (_draggingOut)
         {
-            UpdateRearrange(e);
+            UpdateSelfDragOver(e);
         }
         else if (!Directory.Exists(_cfg.Directory) || (GetDragPaths(e) == null && GetDragUrl(e) == null))
         {
@@ -1562,7 +1583,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     {
         if (_draggingOut)
         {
-            UpdateRearrange(e);
+            UpdateSelfDragOver(e);
         }
         else if (!_oleDragOver)
         {
@@ -1582,18 +1603,95 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         DropCell.Visibility = Visibility.Collapsed;
     }
 
-    /// While the panel's own icons are dragged over the panel itself: highlights the cell under the cursor and
-    /// accepts the drop as a rearrange (not with auto-arrange on); everywhere else the drop is refused.
-    private void UpdateRearrange(DragEventArgs e)
+    /// While the panel's own icons are dragged over the panel itself: hovering a subfolder entry means "move into
+    /// that folder" (Explorer behavior, the folder's cell is highlighted), hovering any other grid cell means a
+    /// rearrange (not with auto-arrange on); everywhere else the drop is refused.
+    private void UpdateSelfDragOver(DragEventArgs e)
     {
         e.Effects = DragDropEffects.None;
         DropCell.Visibility = Visibility.Collapsed;
-        if (_cfg.AutoArrange || GetDragPaths(e) is not { Length: > 0 } || CellUnder(e) is not { } cell)
+        if (GetDragPaths(e) is not { Length: > 0 } paths)
+        {
+            return;
+        }
+        var (folder, refused) = ResolveDropFolder(paths, e);
+        if (folder != null)
+        {
+            if (!refused)
+            {
+                // 悬在子文件夹条目上 = 准备移入（与资源管理器一致）：高亮该文件夹所在的格
+                e.Effects = SelfDropEffects(e);
+                ShowDropCell(folder.Col, folder.Row);
+            }
+            // 目标是被拖条目自己或其后代文件夹：不接受落放，也不当作重排
+            return;
+        }
+        if (_cfg.AutoArrange || CellUnder(e) is not { } cell)
         {
             return;
         }
         e.Effects = EffectFor(e.AllowedEffects, DropAction.Move);
         ShowDropCell(cell.Col, cell.Row);
+    }
+
+    /// The subfolder entry under the cursor during a drag over the icon area — the panel's own drag-out coming back,
+    /// or an external drag-in — or (null, false) when the cell holds no folder.
+    /// refused = the target folder is one of the dragged items or sits inside one (nothing can be dropped there).
+    private (ItemEntry? Folder, bool Refused) ResolveDropFolder(string[] dragged, DragEventArgs e)
+    {
+        if (CellUnder(e) is not { } cell || ItemAtCell(cell.Col, cell.Row) is not { IsDirectory: true } folder)
+        {
+            return (null, false);
+        }
+        return (folder, DropsIntoDraggedItems(dragged, folder.FullPath));
+    }
+
+    /// The entry whose icon currently sits on this grid cell (cells are assigned by the layout), or null when blank.
+    private ItemEntry? ItemAtCell(int col, int row) =>
+        _items.FirstOrDefault(i => i.Col == col && i.Row == row);
+
+    /// 移入子文件夹的动作：无修饰键 = 移动（同一抽屉内），Ctrl = 复制，Shift = 移动，Ctrl+Shift = 快捷方式。
+    /// 与外部拖入不同，这里不套用"拖入动作"设置——抽屉内部整理不弹选择菜单。
+    private static DropAction ResolveSelfDropAction(DragEventArgs e)
+    {
+        var keys = e.KeyStates;
+        const DragDropKeyStates ctrl = DragDropKeyStates.ControlKey;
+        const DragDropKeyStates shift = DragDropKeyStates.ShiftKey;
+        if ((keys & ctrl) != 0 && (keys & shift) != 0)
+        {
+            return DropAction.Link;
+        }
+        if ((keys & ctrl) != 0)
+        {
+            return DropAction.Copy;
+        }
+        return DropAction.Move;
+    }
+
+    /// Effects reported back for a self-drop: both ends are this panel, so the drag source's allowed effects
+    /// ("拖出即快捷方式" only unlocks Link) do not apply — a drop inside the drawer is always organizing, not dragging out.
+    private static DragDropEffects SelfDropEffects(DragEventArgs e) =>
+        ResolveSelfDropAction(e) switch
+        {
+            DropAction.Link => DragDropEffects.Link,
+            DropAction.Copy => DragDropEffects.Copy,
+            _ => DragDropEffects.Move,
+        };
+
+    /// A folder cannot receive a drop when it is one of the dragged items or sits inside one of the dragged folders.
+    private static bool DropsIntoDraggedItems(string[] dragged, string targetDir)
+    {
+        foreach (var path in dragged)
+        {
+            var dirWithSep = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                             + Path.DirectorySeparatorChar;
+            if (string.Equals(path, targetDir, StringComparison.OrdinalIgnoreCase)
+                || targetDir.StartsWith(dirWithSep, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// The grid cell under the cursor during a drag, or null when the cursor is outside the icon area.
@@ -1710,20 +1808,45 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             var paths = GetDragPaths(e);
             if (_draggingOut)
             {
-                // 自己的条目落回自己面板 = 调整图标位置，绝不能走下面的文件操作。
-                // 记下标记：DoDragDrop 返回 Move 之后，"补全移动"那一步会把原文件送进回收站，必须跳过
-                if (paths is { Length: > 0 } && !_cfg.AutoArrange && CellUnder(e) is { } cell)
+                // 自己的条目落回自己面板：悬在子文件夹条目上 = 移入该文件夹（与资源管理器一致），
+                // 其它格子 = 只调整图标位置，不做文件操作。两种落放都由本面板自己完成，绝不能走下面的外部
+                // 落放；记下标记：DoDragDrop 返回 Move 之后，"补全移动"那一步会把原文件送进回收站，必须跳过
+                if (paths is { Length: > 0 })
                 {
-                    e.Effects = EffectFor(e.AllowedEffects, DropAction.Move);
-                    _rearranged = true;
-                    // 多选重排以按下的图标为锚点：它落在目标格，其余按原相对位置平移
-                    Layout.MoveTo(paths.Select(p => Path.GetFileName(p) ?? p).ToArray(), _dragAnchor, cell.Col, cell.Row);
-                    IconGridPanel?.InvalidateMeasure();
+                    var (folder, refused) = ResolveDropFolder(paths, e);
+                    if (folder != null)
+                    {
+                        if (!refused)
+                        {
+                            var action = ResolveSelfDropAction(e);
+                            e.Effects = SelfDropEffects(e);
+                            PerformDropAction(action, paths, null, folder.FullPath);
+                            _selfDropHandled = true;
+                        }
+                        // 移进被拖条目自己/其后代文件夹：什么都不做
+                        return;
+                    }
+                    if (!_cfg.AutoArrange && CellUnder(e) is { } cell)
+                    {
+                        e.Effects = EffectFor(e.AllowedEffects, DropAction.Move);
+                        _selfDropHandled = true;
+                        // 多选重排以按下的图标为锚点：它落在目标格，其余按原相对位置平移
+                        Layout.MoveTo(paths.Select(p => Path.GetFileName(p) ?? p).ToArray(), _dragAnchor, cell.Col, cell.Row);
+                        IconGridPanel?.InvalidateMeasure();
+                    }
                 }
                 return;
             }
             if (paths is { Length: > 0 })
             {
+                // 悬在子文件夹图标上松手 = 落进该子文件夹（与资源管理器一致）；
+                // 目标是被拖条目自己或其后代文件夹则拒绝整个落放
+                var (folder, refused) = ResolveDropFolder(paths, e);
+                if (refused)
+                {
+                    e.Effects = DragDropEffects.None;
+                    return;
+                }
                 var action = ResolveDropAction(e);
                 // 把真实执行的动作报告给拖出方：它靠返回值判断要不要清理原件，
                 // 不设置的话会拿到整个 AllowedEffects，复制会被误判成移动
@@ -1731,10 +1854,10 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
                 if (action == DropAction.Ask)
                 {
                     // OLE 拖放的 Drop 事件里不能弹菜单（鼠标还被拖着），延后到消息循环空闲时再问
-                    Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => ShowDropActionMenu(paths, null)));
+                    Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => ShowDropActionMenu(paths, null, folder?.FullPath)));
                     return;
                 }
-                PerformDropAction(action, paths, null);
+                PerformDropAction(action, paths, null, folder?.FullPath);
                 return;
             }
             var url = GetDragUrl(e);
@@ -1757,9 +1880,10 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     }
 
     /// Actually performs the drag-in action; used both after a menu choice and by the context menu request (stage 5).
-    public void PerformDropAction(DropAction action, string[] paths, string? url)
+    /// targetDir overrides the destination (a subfolder receiving a drop from inside this panel); defaults to the panel root.
+    public void PerformDropAction(DropAction action, string[] paths, string? url, string? targetDir = null)
     {
-        var dir = _cfg.Directory;
+        var dir = targetDir ?? _cfg.Directory;
         try
         {
             if (!string.IsNullOrEmpty(url))
@@ -1795,22 +1919,27 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     }
 
     /// The pop-up menu for "Ask": lets the user choose what this drag-in does. Also reused by the context menu request (stage 5).
-    public void ShowDropActionMenu(string[] paths, string? url)
+    /// targetDir names a subfolder receiving the drop (aimed at its icon inside the panel); defaults to the panel root.
+    public void ShowDropActionMenu(string[] paths, string? url, string? targetDir = null)
     {
-        if (!Directory.Exists(_cfg.Directory))
+        var dir = targetDir ?? _cfg.Directory;
+        if (!Directory.Exists(dir))
         {
             return;
         }
+        var targetName = targetDir == null
+            ? _cfg.Name
+            : Path.GetFileName(targetDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         var menu = new ContextMenu { Placement = PlacementMode.MousePoint };
         if (!string.IsNullOrEmpty(url))
         {
-            menu.Items.Add(Mi($"在「{_cfg.Name}」中创建网页快捷方式", () => PerformDropAction(DropAction.Link, Array.Empty<string>(), url)));
+            menu.Items.Add(Mi($"在「{targetName}」中创建网页快捷方式", () => PerformDropAction(DropAction.Link, Array.Empty<string>(), url, targetDir)));
         }
         else
         {
-            menu.Items.Add(Mi($"移动到「{_cfg.Name}」", () => PerformDropAction(DropAction.Move, paths, null)));
-            menu.Items.Add(Mi($"复制到「{_cfg.Name}」", () => PerformDropAction(DropAction.Copy, paths, null)));
-            menu.Items.Add(Mi($"在「{_cfg.Name}」中创建快捷方式", () => PerformDropAction(DropAction.Link, paths, null)));
+            menu.Items.Add(Mi($"移动到「{targetName}」", () => PerformDropAction(DropAction.Move, paths, null, targetDir)));
+            menu.Items.Add(Mi($"复制到「{targetName}」", () => PerformDropAction(DropAction.Copy, paths, null, targetDir)));
+            menu.Items.Add(Mi($"在「{targetName}」中创建快捷方式", () => PerformDropAction(DropAction.Link, paths, null, targetDir)));
         }
         OpenMenu(menu, ItemList);
     }
