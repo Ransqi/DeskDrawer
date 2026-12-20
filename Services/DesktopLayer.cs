@@ -21,6 +21,9 @@ public sealed class DesktopLayer : IDisposable
     private IntPtr _hook;
     private Native.WinEventDelegate? _hookProc;
 
+    /// Raised when the desktop icon host became the foreground window (a left click on the desktop blank, Win+D, …).
+    public event Action? DesktopActivated;
+
     private DesktopLayer()
     {
     }
@@ -33,12 +36,20 @@ public sealed class DesktopLayer : IDisposable
         _timer.Tick += (_, _) => EnsureLayer();
         _timer.Start();
 
-        // 桌面被激活（点击桌面、Win+D）时宿主窗口可能被抬到面板上方，前台一变化就立刻检查
-        _hookProc = (_, _, _, idObject, idChild, _, _) =>
+        // 桌面被激活（点击桌面、Win+D）时宿主窗口可能被抬到面板上方，前台一变化就立刻检查；
+        // 新前台正是桌面宿主时同时触发 DesktopActivated（例如让各面板清掉自己的选中状态）
+        _hookProc = (_, _, hwnd, idObject, idChild, _, _) =>
         {
             if (idObject == Native.OBJID_WINDOW && idChild == 0)
             {
-                _timer.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(EnsureLayer));
+                _timer.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                {
+                    EnsureLayer();
+                    if (hwnd != IntPtr.Zero && hwnd == Host)
+                    {
+                        DesktopActivated?.Invoke();
+                    }
+                }));
             }
         };
         _hook = Native.SetWinEventHook(Native.EVENT_SYSTEM_FOREGROUND, Native.EVENT_SYSTEM_FOREGROUND,

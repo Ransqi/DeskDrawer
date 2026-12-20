@@ -10,7 +10,7 @@
 # 每段操作结束后把光标放回原处。
 param(
     [string]$Exe = (Join-Path $PSScriptRoot '..\bin\Debug\net10.0-windows\DeskDrawer.exe'),
-    [string]$Tests = 'zorder,hit,watch,launch,launchfile,delete,collapse,missing,rename,menu,move,resize,multiselect,dragout,dragsettings,ctxmenu,arrange,theme,settings,manage,autostart',
+    [string]$Tests = 'zorder,hit,watch,launch,launchfile,delete,collapse,missing,rename,menu,move,resize,multiselect,deskclear,dragout,dragsettings,ctxmenu,arrange,theme,settings,manage,autostart',
     [switch]$KeepRunning
 )
 
@@ -1092,7 +1092,8 @@ function Test-MultiSelect {
     $afterBand = Selected-Count $b
     Check ($afterBand -ge 1) "穿透面板按住 Ctrl 从空白处框选，选中 $afterBand 个条目"
 
-    # 不按 Ctrl 在空白处单击：点击穿到桌面，选择保持不变
+    # 不按 Ctrl 在空白处单击：点击穿到桌面。桌面被点击（成为前台）后，抽屉的选中
+    # 也随之清空——与资源管理器一致，点击桌面清掉面板选择（issue #3）
     Invoke-WithMouse {
         [void][W]::SendMouse($bsx, $bsy, 0); Start-Sleep -Milliseconds 450
         $hit = [W]::WindowFromPoint((Pt $bsx $bsy))
@@ -1106,7 +1107,89 @@ function Test-MultiSelect {
     if ($script:Skipped) { return }
     Start-Sleep -Milliseconds 400
     $count = Selected-Count $b
-    Check ($count -eq $afterBand) "空白处单击穿透到桌面，选择保持不变（仍 $count 个）"
+    Check ($count -eq 0) "空白处单击穿透到桌面，面板选中随桌面点击清空（剩 $count 个）"
+}
+
+# ---------------------------------------------------------------- 测试：桌面点击清除选中（issue #3）
+function Test-DeskClear {
+    $a = Panel '测试A'; $c = Panel '启动测试'
+    Move-PanelToFreeSpot $a | Out-Null
+
+    function Selected-Count([IntPtr]$panel) {
+        $list = Find-ById $panel ([System.Windows.Automation.ControlType]::List) 'ItemList'
+        if (-not $list) { return -1 }
+        try { return $list.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection().Count }
+        catch { return -1 }
+    }
+
+    $items = @(Find-Elements $a ([System.Windows.Automation.ControlType]::ListItem))
+    if ($items.Count -lt 1) { Info 'SKIP  面板里没有条目可点'; return }
+
+    # 1) 真实点击面板里的第一个条目：条目被选中，面板成为前台
+    $ir = $items[0].Current.BoundingRectangle
+    $ix = [int](($ir.Left + $ir.Right) / 2); $iy = [int](($ir.Top + $ir.Bottom) / 2)
+    Invoke-WithMouse {
+        if (-not (Aim $a $ix $iy)) { return }
+        Click-At $ix $iy
+    }
+    if ($script:Skipped) { return }
+    Start-Sleep -Milliseconds 400
+    $count = Selected-Count $a
+    Check ($count -eq 1) "左键点击条目后选中 $count 个"
+    Check ([W]::GetForegroundWindow() -eq $a) '点击条目后面板成为前台窗口（清除依赖的前台切换）'
+
+    # 2) 面板正下方找一个空闲桌面点，真实左键点击桌面 → 抽屉选中应被清空
+    $r = Rect-Of $a
+    $maxY = 0
+    foreach ($m in [System.Windows.Forms.Screen]::AllScreens) {
+        $b = $m.Bounds
+        if ($r.Bottom -ge $b.Top -and $r.Bottom -le $b.Bottom) { $maxY = $b.Bottom - 24; break }
+    }
+    $dx = 0; $dy = 0
+    foreach ($x in @(($r.Left + [int]($r.Width / 2)), ($r.Left + 40), ($r.Right - 40))) {
+        for ($y = $r.Bottom + 24; $y -le $maxY; $y += 24) {
+            $hit = [W]::WindowFromPoint((Pt $x $y))
+            if ([W]::ClassOf($hit) -in @('Progman', 'WorkerW', 'SysListView32', 'SHELLDLL_DefView')) { $dx = $x; $dy = $y; break }
+        }
+        if ($dx -ne 0) { break }
+    }
+    if ($dx -eq 0) { Info 'SKIP  面板下方没有空闲桌面点'; return }
+    Invoke-WithMouse {
+        [void][W]::SendMouse($dx, $dy, 0); Start-Sleep -Milliseconds 120
+        $now = New-Object W+POINT; [void][W]::GetCursorPos([ref]$now)
+        if ([Math]::Abs($now.X - $dx) -gt 3 -or [Math]::Abs($now.Y - $dy) -gt 3) {
+            $script:Skipped = $true
+            Info "SKIP  光标没有落到桌面点（目标 ($dx,$dy)，实际 ($($now.X),$($now.Y))）"
+            return
+        }
+        Click-At $dx $dy
+    }
+    if ($script:Skipped) { return }
+    Start-Sleep -Milliseconds 600
+    $count = Selected-Count $a
+    Check ($count -eq 0) "左键点击桌面后抽屉选中被清空（剩 $count 个）"
+    Check ([W]::GetForegroundWindow() -eq [W]::DesktopHost()) '点击桌面后桌面宿主成为前台窗口'
+    Save-Shot $a 'deskclear-cleared'
+
+    # 3) 负例：再选中一个条目，然后点击另一个面板（前台切到别的窗口而非桌面）→ 选中保持
+    Move-PanelToFreeSpot $c | Out-Null
+    Invoke-WithMouse {
+        if (-not (Aim $a $ix $iy)) { return }
+        Click-At $ix $iy
+    }
+    if ($script:Skipped) { return }
+    Start-Sleep -Milliseconds 400
+    $count = Selected-Count $a
+    if ($count -ne 1) { Info "SKIP  再次点击条目没有选中（选中 $count 个）"; return }
+    $rc = Rect-Of $c; $sc = Scale-Of $c
+    Invoke-WithMouse {
+        if (-not (Aim $c ($rc.Left + [int](150 * $sc)) ($rc.Top + [int](26 * $sc)))) { return }
+        Click-At ($rc.Left + [int](150 * $sc)) ($rc.Top + [int](26 * $sc))
+    }
+    if ($script:Skipped) { return }
+    Start-Sleep -Milliseconds 500
+    $count = Selected-Count $a
+    Check ($count -eq 1) "点击其它面板（前台切换到非桌面窗口）不清空选中（仍 $count 个）"
 }
 
 # ---------------------------------------------------------------- 测试：拖出（面板 → 面板的真实 OLE 拖动）
@@ -1795,6 +1878,7 @@ try {
             'move' { Test-Move }
             'resize' { Test-Resize }
             'multiselect' { Test-MultiSelect }
+            'deskclear' { Test-DeskClear }
             'dragout' { Test-DragOut }
             'dragsettings' { Test-DragSettings }
             'ctxmenu' { Test-CtxMenu }

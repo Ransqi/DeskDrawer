@@ -127,6 +127,7 @@ namespace DeskDrawer
             IconService.Initialize();
             Tray = new TrayIcon(this);
             DesktopLayer.Instance.Start();
+            DesktopLayer.Instance.DesktopActivated += ClearAllSelections;
 
             var firstRun = Config.IsFirstRun;
             if (firstRun)
@@ -602,6 +603,21 @@ namespace DeskDrawer
                 {
                     window.Hide();
                 }
+            }
+        }
+
+        /// The desktop was clicked (the desktop icon host became the foreground): clears the panels' selection,
+        /// consistent with Explorer where a click on the desktop clears the icon selection.
+        private void ClearAllSelections()
+        {
+            // 事件在排队期间前台又变了（用户很快点回了某个面板或别的窗口）：跳过，别误清新选中的条目
+            if (Native.GetForegroundWindow() != DesktopLayer.Instance.Host)
+            {
+                return;
+            }
+            foreach (var window in Folders.ToList())
+            {
+                window.ClearSelection();
             }
         }
 

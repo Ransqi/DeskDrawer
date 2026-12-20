@@ -31,6 +31,19 @@ public partial class FolderWindow
     private List<ItemEntry> SelectedEntries() =>
         ItemList.SelectedItems?.Cast<ItemEntry>().ToList() ?? new List<ItemEntry>();
 
+    /// The user clicked the desktop (the desktop became the foreground): clears the selection, consistent with
+    /// Explorer where clicking the desktop clears the icon selection. A mouse gesture holding the capture cannot
+    /// have happened while a desktop click got through, so it is left untouched.
+    public void ClearSelection()
+    {
+        if (_closed || ItemList.IsMouseCaptureWithin)
+        {
+            return;
+        }
+        _collapseOnUp = null;
+        ItemList.SelectedItems.Clear();
+    }
+
     /// The files to carry on drag-out = the selected set; falls back to the entry at the press point when the set is empty.
     private List<ItemEntry> DragOutEntries(ItemEntry pressed)
     {
