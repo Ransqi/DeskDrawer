@@ -125,8 +125,8 @@ After enabling "Add to context menu" in Settings (or the tray menu):
 
 | Right-click target | Menu contents |
 |---|---|
-| File / folder / desktop icon | DeskDrawer ▸ → one entry per drawer, "Move to "xx"" (follows that drawer's drag-in mode) / New folder… / Show all panels / Hide all panels / DeskDrawer settings |
-| Blank area in a folder / on the desktop | DeskDrawer ▸ → one entry per drawer, "Open "xx"" / Put this folder on the desktop / New folder… / Show all panels / Hide all panels / DeskDrawer settings |
+| File / folder / desktop icon | DeskDrawer ▸ → one entry per drawer, "Move to "xx"" (follows that drawer's drag-in mode) / New drawer (created instantly, no dialog) / New folder… / Show all panels / Hide all panels / DeskDrawer settings |
+| Blank area in a folder / on the desktop | DeskDrawer ▸ → one entry per drawer, "Open "xx"" / Put this folder on the desktop / New drawer (created instantly, no dialog) / New folder… / Show all panels / Hide all panels / DeskDrawer settings |
 
 - Everything is written under the current user's registry (HKCU), **no administrator rights needed**; toggling takes effect immediately.
 - Multi-select several files and click "Move to "xx"" to merge them into a single batch move.

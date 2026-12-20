@@ -122,6 +122,12 @@ public static class ContextMenuService
                     cmd.SetValue("", command);
                 }
 
+                // 直接创建：不弹对话框，用默认名称和默认目录立即建一个抽屉
+                using var newDrawer = shell.CreateSubKey("newdrawer");
+                newDrawer.SetValue("", "新建桌面抽屉");
+                using var ndCmd = newDrawer.CreateSubKey("command");
+                ndCmd.SetValue("", Command(exePath, "--new-drawer"));
+
                 using var newFolder = shell.CreateSubKey("newfolder");
                 newFolder.SetValue("", "新建文件夹…");
                 using var nfCmd = newFolder.CreateSubKey("command");
