@@ -10,13 +10,19 @@ namespace DeskDrawer.Services;
 /// Two entry points:
 ///   AllFilesystemObjects\shell\DeskDrawer       -> right-click on a file / folder / desktop icon
 ///   Directory\Background\shell\DeskDrawer       -> right-click on empty space inside a folder / on the desktop
-/// SubCommands = empty string on the main key denotes a cascading submenu; the sub-commands live in their own shell\<verb>\command keys.
+///
+/// Cascading submenu layout (the documented pattern, verified on Windows 10):
+///   <root>                                   MUIVerb = display text, ExtendedSubCommandsKey = path to itself
+///     shell\<verb>\command                   the actual commands, enumerated from here
+/// The root key's (Default) value must stay UNSET — writing one (even an empty string) makes Explorer
+/// treat the container as a verb without a command and hide the whole entry.
 ///
 /// Visible directly on Windows 10; on Windows 11's new context menu it only appears after clicking "Show more options", which is a system limitation.
 public static class ContextMenuService
 {
     private const string FilesKey = @"Software\Classes\AllFilesystemObjects\shell\DeskDrawer";
     private const string BackgroundKey = @"Software\Classes\Directory\Background\shell\DeskDrawer";
+    private const string ClassesPrefix = @"Software\Classes\";
 
     /// Signature of what was written last time; the registry is left untouched when it has not changed.
     private static string _signature = "\0init";
@@ -91,9 +97,10 @@ public static class ContextMenuService
         var root = Registry.CurrentUser.CreateSubKey(rootPath, writable: true);
         using (root)
         {
-            root.SetValue("", "桌面抽屉");
+            // 容器键不写 (默认) 值，显示文字放 MUIVerb；ExtendedSubCommandsKey 指向自身，让 Explorer 枚举 shell 子键里的动词
+            root.SetValue("MUIVerb", "桌面抽屉");
             root.SetValue("Icon", exePath + ",0");
-            root.SetValue("SubCommands", "");
+            root.SetValue("ExtendedSubCommandsKey", rootPath.StartsWith(ClassesPrefix, StringComparison.OrdinalIgnoreCase) ? rootPath[ClassesPrefix.Length..] : rootPath);
 
             var shell = root.CreateSubKey("shell");
             using (shell)
