@@ -49,29 +49,17 @@ foreach ($d in $tmpData, $tmpInst) {
     if (Test-Path $d) { Remove-Item $d -Recurse -Force }
 }
 
-# ================ 便携版：启动出现面板，--exit 退出 ================
-Write-Host "`n== 便携版 ==" -ForegroundColor Cyan
-$p = Start-Process -FilePath $portable -ArgumentList "--data-dir `"$tmpData`"" -PassThru
-$deadline = (Get-Date).AddSeconds(20)
-$found = $false
-while ((Get-Date) -lt $deadline -and -not $found) {
-    Start-Sleep -Milliseconds 400
-    if ($p.HasExited) { break }
-    $titles = [WP]::TitlesOf([uint32]$p.Id)
-    $found = $titles -contains '常用'
-}
-Check $found '便携版启动后出现示例面板「常用」'
+# ================ 测试会改动的用户设置：先备份，结束时（finally）恢复 ================
+# 1) 开机启动项：便携版首次运行按默认设置（开机启动 = 开）会往 Run 键写一条指向
+#    publish\self-contained 的值；记下用户原来的值，测完删掉测试写的、原样恢复。
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$runBefore = (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).DeskDrawer
 
-$exitP = Start-Process -FilePath $portable -ArgumentList "--data-dir `"$tmpData`" --exit" -PassThru
-$p.WaitForExit(10000) | Out-Null
-Check $p.HasExited '便携版 --exit 后退出'
-
-# ================ 卸载时右键菜单键的核对 ================
-# 卸载程序删键有两条路：安装目录里还有 exe 时让它自己跑 --uninstall-cleanup；
-# exe 已经不在时由安装脚本兜底删。两条路各走一遍，卸载前先在旧版的键和
-# 现在的四个根键下各写一个测试键，卸载后应当全部消失。
-# 用户自己的 DeskDrawer 菜单键和测试键在同一个位置：先导出备份并移走，结束后原样导回。
-# 路径里的 * 对 PowerShell 的注册表 provider 是通配符，这里一律走 .NET 的注册表 API（按字面处理）
+# 2) 右键菜单键：卸载程序删键有两条路——安装目录里还有 exe 时让它自己跑
+#    --uninstall-cleanup；exe 已经不在时由安装脚本兜底删。两条路各走一遍，卸载前先在
+#    旧版的键和现在的四个根键下各写一个测试键，卸载后应当全部消失。
+#    用户自己的 DeskDrawer 菜单键和测试键在同一个位置：先导出备份，结束后原样导回。
+#    路径里的 * 对 PowerShell 的注册表 provider 是通配符，这里一律走 .NET 的注册表 API（按字面处理）
 $ctxSubkeys = @(
     'Software\Classes\AllFilesystemObjects\shell\DeskDrawer',
     'Software\Classes\*\shell\DeskDrawer',
@@ -86,16 +74,31 @@ New-Item -ItemType Directory -Force -Path $regDir | Out-Null
 $saved = @{}
 for ($i = 0; $i -lt $ctxSubkeys.Count; $i++) {
     $file = Join-Path $regDir ('{0}.reg' -f $i)
-    $full = 'HKCU\' + $ctxSubkeys[$i]
     if ($hkcu.OpenSubKey($ctxSubkeys[$i])) {
-        & reg.exe export $full $file /y | Out-Null
+        & reg.exe export ('HKCU\' + $ctxSubkeys[$i]) $file /y | Out-Null
         $saved[$i] = ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $file))
     }
 }
-$leftKeys = @($ctxSubkeys | Where-Object { $hkcu.OpenSubKey($_) })
-Write-Host "      卸载测试前已有的 DeskDrawer 右键菜单键：$($leftKeys.Count) 个（已备份 $(@($saved.Values | Where-Object { $_ }).Count) 个，结束后导回）"
+Write-Host "      测试前已有的 DeskDrawer 右键菜单键：$(@($saved.Keys).Count) 个（已备份，结束后导回）；开机启动项：$(if ($runBefore) { '有，结束后恢复' } else { '无，结束后保持没有' })"
 
 try {
+    # ================ 便携版：启动出现面板，--exit 退出 ================
+    Write-Host "`n== 便携版 ==" -ForegroundColor Cyan
+    $p = Start-Process -FilePath $portable -ArgumentList "--data-dir `"$tmpData`"" -PassThru
+    $deadline = (Get-Date).AddSeconds(20)
+    $found = $false
+    while ((Get-Date) -lt $deadline -and -not $found) {
+        Start-Sleep -Milliseconds 400
+        if ($p.HasExited) { break }
+        $titles = [WP]::TitlesOf([uint32]$p.Id)
+        $found = $titles -contains '常用'
+    }
+    Check $found '便携版启动后出现示例面板「常用」'
+
+    $exitP = Start-Process -FilePath $portable -ArgumentList "--data-dir `"$tmpData`" --exit" -PassThru
+    $p.WaitForExit(10000) | Out-Null
+    Check $p.HasExited '便携版 --exit 后退出'
+
     foreach ($cycle in @(@{ Name = 'exe 还在（走 --uninstall-cleanup）'; RemoveExe = $false }, @{ Name = 'exe 已不在（安装脚本兜底删键）'; RemoveExe = $true })) {
         # ================ 安装包：静默安装到临时目录 ================
         Write-Host "`n== 静默安装 → 静默卸载：$($cycle.Name) ==" -ForegroundColor Cyan
@@ -127,6 +130,9 @@ try {
     }
 }
 finally {
+    # 开机启动项：删掉测试实例写的，用户原来的值原样放回
+    Remove-ItemProperty -Path $runKey -Name DeskDrawer -ErrorAction SilentlyContinue
+    if ($runBefore) { New-ItemProperty -Path $runKey -Name DeskDrawer -Value $runBefore -PropertyType String -ErrorAction SilentlyContinue | Out-Null }
     # 用户自己的菜单键原样导回；原本没有的键确保测试键不残留
     for ($i = 0; $i -lt $ctxSubkeys.Count; $i++) {
         $hkcu.DeleteSubKeyTree($ctxSubkeys[$i], $false)
