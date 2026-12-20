@@ -62,6 +62,8 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     private Native.RECT _startRect;
 
     private ItemEntry? _pressedItem;
+    private ItemEntry? _collapseOnUp;
+    private bool _dragStarted;
     private Point _dragOutOrigin;
     private bool _draggingOut;
     private bool _oleDragOver;
@@ -788,8 +790,23 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         }
         if (ItemAt(e.OriginalSource as DependencyObject) is { } pressed && e.ClickCount < 2)
         {
-            // 在条目上按下：选择交给 ListBox 自己处理（保持 Ctrl/Shift 语义），
-            // 但记住按下的条目和位置（拖出阈值从这里算起），并把鼠标捕获抢到 ItemList 上——
+            // 已选中条目上的普通按下（无修饰键）：必须拦下 ListBox 的 mouse-down——
+            // Extended 模式下它在 mouse down 就会把多选收成这一条（NotifyListItemClicked → MakeSingleSelection），
+            // 多选整体拖拽就只剩按住的那一个。干净单击（松手前没拖动）在 mouse up 收起为单选，
+            // 保持资源管理器语义；带 Ctrl/Shift 的按下仍交给 ListBox 自己处理（保持切换/范围语义）。
+            if (ItemList.SelectedItems.Contains(pressed)
+                && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == 0)
+            {
+                e.Handled = true;
+                _collapseOnUp = pressed;
+                ItemList.Focus();
+            }
+            else
+            {
+                _collapseOnUp = null;
+            }
+            _dragStarted = false;
+            // 记住按下的条目和位置（拖出阈值从这里算起），并把鼠标捕获抢到 ItemList 上——
             // 否则拖动路径经过的其它条目会收到 MouseEnter 并把选择改成自己（NavigateToItem），
             // Selector 的自动滚动也会沿路导航。用 Send 优先级：必须在下一次鼠标移动之前生效。
             _pressedItem = pressed;
@@ -831,6 +848,13 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     private void ItemList_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
+        // 干净单击已选中项（没拖动、没修饰键）→ 收起为单选；拖动过就不收，保住多选拖拽
+        if (!_dragStarted && _collapseOnUp is { } collapse)
+        {
+            ReplaceSelection(new List<ItemEntry> { collapse });
+        }
+        _collapseOnUp = null;
+        _dragStarted = false;
         _pressedItem = null;
         FinishBand(e);
         ReleaseDragCapture();
@@ -840,6 +864,8 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     /// Mouse capture is taken away by the system during a band-select (for example, another window pops up) -> ends the band-select.
     private void ItemList_LostMouseCapture(object sender, MouseEventArgs e)
     {
+        _collapseOnUp = null;
+        _dragStarted = false;
         EndBand(releaseCapture: false);
         RunPendingRefresh();
     }
@@ -849,6 +875,8 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         if (e.LeftButton != MouseButtonState.Pressed)
         {
             _pressedItem = null;
+            _collapseOnUp = null;
+            _dragStarted = false;
             EndBand(releaseCapture: true);
             ReleaseDragCapture();
             RunPendingRefresh();
@@ -876,6 +904,9 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
         var entry = _pressedItem;
         _pressedItem = null;
+        // 拖动手势成立：单击收起（_collapseOnUp）取消，多选保持到落点
+        _dragStarted = true;
+        _collapseOnUp = null;
         // 拖出的是当前选中的全部条目；一条都没选中就只拖按下处那一条
         var dragged = DragOutEntries(entry);
         var paths = dragged.Select(i => i.FullPath).ToArray();
