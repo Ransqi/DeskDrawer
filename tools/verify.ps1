@@ -10,7 +10,7 @@
 # 每段操作结束后把光标放回原处。
 param(
     [string]$Exe = (Join-Path $PSScriptRoot '..\bin\Debug\net10.0-windows\DeskDrawer.exe'),
-    [string]$Tests = 'zorder,hit,watch,launch,launchfile,delete,collapse,missing,rename,menu,move,resize,multiselect,dragout,dragsettings,ctxmenu,theme,settings,manage,autostart',
+    [string]$Tests = 'zorder,hit,watch,launch,launchfile,delete,collapse,missing,rename,menu,move,resize,multiselect,dragout,dragsettings,ctxmenu,arrange,theme,settings,manage,autostart',
     [switch]$KeepRunning
 )
 
@@ -43,7 +43,58 @@ function Restore-RunValues {
 }
 Backup-RunValues
 
+# 用户自己的右键菜单键（旧版的、新版的都可能有）：测试实例会覆盖它们，结束后原样恢复。
+# 路径里的 * 对 PowerShell 是通配符，读写这类键一律用 -LiteralPath
+$script:MenuKeys = @(
+    'Software\Classes\AllFilesystemObjects\shell\DeskDrawer',
+    'Software\Classes\*\shell\DeskDrawer',
+    'Software\Classes\Directory\shell\DeskDrawer',
+    'Software\Classes\Directory\Background\shell\DeskDrawer',
+    'Software\Classes\DesktopBackground\shell\DeskDrawer'
+)
+$script:RegBackupDir = Join-Path $env:TEMP ("deskdrawer-verify-reg-" + [Guid]::NewGuid().ToString('N'))
+$script:RegBackupOk = @{}
+# 测试前不存在的两个父键，结束时把测试留下的空壳也清掉
+$script:HadStarKey = Test-Path -LiteralPath 'HKCU:\Software\Classes\*'
+$script:HadDesktopBgKey = Test-Path -LiteralPath 'HKCU:\Software\Classes\DesktopBackground'
+function Backup-ContextMenuKeys {
+    New-Item -ItemType Directory -Force -Path $script:RegBackupDir | Out-Null
+    for ($i = 0; $i -lt $script:MenuKeys.Count; $i++) {
+        $key = $script:MenuKeys[$i]
+        $script:RegBackupOk[$key] = $false
+        if (Test-Path -LiteralPath ("HKCU:" + $key)) {
+            $file = Join-Path $script:RegBackupDir ('{0}.reg' -f $i)
+            & reg.exe export ("HKCU\" + $key) $file /y | Out-Null
+            $script:RegBackupOk[$key] = ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $file))
+        }
+    }
+}
+function Remove-EmptyParent([string]$parent) {
+    # $parent 形如 'HKCU:\X\Y'：它自己没有值、只剩一个空的 shell 子键时整个删掉
+    $key = Get-Item -LiteralPath $parent -ErrorAction SilentlyContinue
+    if (-not $key -or $key.ValueCount -ne 0 -or $key.SubKeyCount -ne 1) { return }
+    $shellKey = Get-Item -LiteralPath ($parent + '\shell') -ErrorAction SilentlyContinue
+    if ($shellKey -and $shellKey.ValueCount -eq 0 -and $shellKey.SubKeyCount -eq 0) {
+        Remove-Item -LiteralPath $parent -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+function Restore-ContextMenuKeys {
+    foreach ($key in $script:MenuKeys) {
+        Remove-Item -LiteralPath ("HKCU:" + $key) -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    for ($i = 0; $i -lt $script:MenuKeys.Count; $i++) {
+        if ($script:RegBackupOk[$script:MenuKeys[$i]]) {
+            & reg.exe import (Join-Path $script:RegBackupDir ('{0}.reg' -f $i)) | Out-Null
+        }
+    }
+    if (-not $script:HadStarKey) { Remove-EmptyParent 'HKCU:\Software\Classes\*' }
+    if (-not $script:HadDesktopBgKey) { Remove-EmptyParent 'HKCU:\Software\Classes\DesktopBackground' }
+    Remove-Item -LiteralPath $script:RegBackupDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+Backup-ContextMenuKeys
+
 Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -TypeDefinition @'
@@ -79,6 +130,8 @@ public static class W {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr h, ref POINT p);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
     [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
     [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUTK[] inputs, int size);
@@ -160,6 +213,68 @@ public static class W {
             sent += SendInput(2, new INPUTK[] { down, up }, Marshal.SizeOf(typeof(INPUTK)));
         }
         return sent;
+    }
+}
+'@
+# 不弹任何界面地按“类键”构造默认右键菜单，返回顶层菜单项的文字（全部读 HKCU 下的键）
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class ShellMenu {
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int QueryContextMenuFn(IntPtr self, IntPtr hmenu, uint indexMenu, uint idCmdFirst, uint idCmdLast, uint uFlags);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DEFCONTEXTMENU {
+        public IntPtr hwnd; public IntPtr pcmcb; public IntPtr pidlFolder; public IntPtr psv;
+        public uint cidl; public IntPtr apidl; public IntPtr punkAssociationInfo; public uint cKeys; public IntPtr aKeys;
+    }
+    [DllImport("shell32.dll")] static extern int SHCreateDefaultContextMenu(ref DEFCONTEXTMENU pdcm, ref Guid riid, out IntPtr ppv);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegOpenKeyEx(UIntPtr hKey, string subKey, int options, int samDesired, out IntPtr result);
+    [DllImport("advapi32.dll")] static extern int RegCloseKey(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr CreatePopupMenu();
+    [DllImport("user32.dll")] static extern bool DestroyMenu(IntPtr h);
+    [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuStringW(IntPtr h, int id, StringBuilder sb, int max, uint flags);
+
+    public static string[] TopLevel(string[] classKeys) {
+        var handles = new IntPtr[classKeys.Length];
+        try {
+            for (int i = 0; i < classKeys.Length; i++) {
+                Marshal.ThrowExceptionForHR(RegOpenKeyEx(new UIntPtr(0x80000001u), classKeys[i], 0, 0x20019, out handles[i]));
+            }
+            var pinned = GCHandle.Alloc(handles, GCHandleType.Pinned);
+            try {
+                var dcm = new DEFCONTEXTMENU();
+                dcm.cKeys = (uint)classKeys.Length;
+                dcm.aKeys = pinned.AddrOfPinnedObject();
+                Guid iid = new Guid("000214E4-0000-0000-C000-000000000046");
+                IntPtr cm;
+                Marshal.ThrowExceptionForHR(SHCreateDefaultContextMenu(ref dcm, ref iid, out cm));
+                try {
+                    IntPtr menu = CreatePopupMenu();
+                    try {
+                        var qcm = (QueryContextMenuFn)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(Marshal.ReadIntPtr(cm), 3 * IntPtr.Size), typeof(QueryContextMenuFn));
+                        Marshal.ThrowExceptionForHR(qcm(cm, menu, 0, 1, 0x7fff, 0));
+                        var names = new List<string>();
+                        int n = GetMenuItemCount(menu);
+                        for (int i = 0; i < n; i++) {
+                            var sb = new StringBuilder(256);
+                            GetMenuStringW(menu, i, sb, 256, 0x400);
+                            names.Add(sb.ToString());
+                        }
+                        return names.ToArray();
+                    }
+                    finally { DestroyMenu(menu); }
+                }
+                finally { Marshal.Release(cm); }
+            }
+            finally { pinned.Free(); }
+        }
+        finally {
+            for (int i = 0; i < handles.Length; i++) { if (handles[i] != IntPtr.Zero) { RegCloseKey(handles[i]); } }
+        }
     }
 }
 '@
@@ -255,6 +370,18 @@ function DoubleClick-At([int]$x, [int]$y) {
     Click-At $x $y; Start-Sleep -Milliseconds 80
     Click-At $x $y
 }
+# 可靠的双击：用 SendMessage 发 WM_LBUTTONDBLCLK（SendInput 的成对点击 WPF 不识别为双击）。参数是屏幕坐标
+function DoubleClick-Send([IntPtr]$h, [int]$x, [int]$y) {
+    $p = Pt $x $y
+    [void][W]::ScreenToClient($h, [ref]$p)
+    $lp = [IntPtr]([int64](($p.Y -band 0xFFFF) -shl 16) -bor [int64]($p.X -band 0xFFFF))
+    $mk = [IntPtr]1
+    [void][W]::SendMessage($h, 0x0200, [IntPtr]::Zero, $lp)   # WM_MOUSEMOVE
+    [void][W]::SendMessage($h, 0x0201, $mk, $lp)              # WM_LBUTTONDOWN
+    [void][W]::SendMessage($h, 0x0202, [IntPtr]::Zero, $lp)   # WM_LBUTTONUP
+    [void][W]::SendMessage($h, 0x0203, $mk, $lp)              # WM_LBUTTONDBLCLK
+    [void][W]::SendMessage($h, 0x0202, [IntPtr]::Zero, $lp)   # WM_LBUTTONUP
+}
 function Drag-Mouse([int]$sx, [int]$sy, [int]$ex, [int]$ey) {
     [void][W]::SendMouse($sx, $sy, [W]::MouseLeftDown); Start-Sleep -Milliseconds 60
     for ($i = 1; $i -le 8; $i++) {
@@ -304,6 +431,15 @@ function Move-PanelToFreeSpot([IntPtr]$panel, [int]$ProbeDipX = 150, [int]$Probe
         for ($x = $vx + 40; $x -lt $vx + $vw - $r.Width - 40; $x += 80) {
             # 候选矩形不能和任何障碍物相交
             $cr = @{ L = $x; T = $y; R = $x + $r.Width; B = $y + $r.Height }
+            # 必须完整落在某台真实显示器内：桌面图标列表（SysListView32）的窗口矩形
+            # 覆盖整个虚拟屏边界框，多显示器时虚拟屏的“死角”（无显示器的区域）也会被
+            # 下面的采样当成桌面，但物理鼠标到不了那里，光标会被钳在屏幕边缘
+            $onMonitor = $false
+            foreach ($m in [System.Windows.Forms.Screen]::AllScreens) {
+                $b = $m.Bounds
+                if ($cr.L -ge $b.Left -and $cr.T -ge $b.Top -and $cr.R -le $b.Right -and $cr.B -le $b.Bottom) { $onMonitor = $true; break }
+            }
+            if (-not $onMonitor) { continue }
             $clear = $true
             foreach ($o in $obstacles) {
                 if (-not ($cr.L -gt $o.Right -or $cr.R -lt $o.Left -or $cr.T -gt $o.Bottom -or $cr.B -lt $o.Top)) { $clear = $false; break }
@@ -665,26 +801,62 @@ function Test-Collapse {
     $a = Panel '测试A'
     Move-PanelToFreeSpot $a | Out-Null
     $r0 = Rect-Of $a; $s = Scale-Of $a
+    # 折叠态尺寸（DIP），必须和 Views/FolderWindow.xaml.cs 的 CollapsedW / CollapsedH / CollapsedMargin 一致
+    $cw = 88; $ch = 102; $cm = 10
+
+    # 1) 双击标题栏：在资源管理器中打开存储目录，面板本身不折叠
     $x = $r0.Left + [int](150 * $s); $y = $r0.Top + [int](28 * $s)
+    $shell = New-Object -ComObject Shell.Application
+    $known = @($shell.Windows() | ForEach-Object { [int64]$_.HWND })
     Invoke-WithMouse {
         if (-not (Aim $a $x $y)) { return }
-        DoubleClick-At $x $y
+        DoubleClick-Send $a $x $y
     }
     if ($script:Skipped) { return }
     Start-Sleep -Milliseconds 700
     $r1 = Rect-Of $a
-    Info ("折叠前 {0}x{1} -> 折叠后 {2}x{3}" -f $r0.Width, $r0.Height, $r1.Width, $r1.Height)
-    Check ($r1.Width -eq [int][Math]::Ceiling(124 * $s) -and $r1.Height -eq [int][Math]::Ceiling(146 * $s)) '双击标题栏折叠成安卓风格的小图标（124x146）'
-    Save-Shot $a 'collapse'
-    $x2 = $r1.Left + [int](62 * $s); $y2 = $r1.Top + [int](55 * $s)
+    Check ($r1.Width -eq $r0.Width -and $r1.Height -eq $r0.Height) '双击标题栏不再折叠面板'
+    # LocationURL 对中文路径返回未转义的形式，而 [Uri].AbsoluteUri 是百分号编码：两边都反转义后再比
+    $expected = [Uri]::UnescapeDataString(([Uri](Join-Path $DataRoot 'A')).AbsoluteUri)
+    $opened = $null
+    $deadline = (Get-Date).AddSeconds(8)
+    while ($null -eq $opened -and (Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 300
+        foreach ($w in @($shell.Windows())) {
+            if ($known -contains [int64]$w.HWND) { continue }
+            $url = ''
+            try { $url = [string]$w.LocationURL } catch { $url = '' }
+            if ($url.Length -eq 0) { continue }
+            if ([Uri]::UnescapeDataString($url).TrimEnd('/') -eq $expected.TrimEnd('/')) { $opened = $w; break }
+        }
+    }
+    Check ($null -ne $opened) "双击标题栏在资源管理器中打开了存储目录（等待的地址 $expected）"
+    if ($null -ne $opened) { $opened.Quit(); Start-Sleep -Milliseconds 500 }
+
+    # 2) 点右上角的折叠按钮 → 折叠成紧凑的小图标（窗口 = 图标 + 四周阴影边距）
+    $x2 = $r1.Right - [int](29 * $s); $y2 = $r1.Top + [int](29 * $s)
     Invoke-WithMouse {
         if (-not (Aim $a $x2 $y2)) { return }
-        DoubleClick-At $x2 $y2
+        Click-At $x2 $y2
     }
     if ($script:Skipped) { return }
     Start-Sleep -Milliseconds 700
     $r2 = Rect-Of $a
-    Check ($r2.Width -eq $r0.Width -and $r2.Height -eq $r0.Height) '再双击折叠图标恢复为原来的尺寸'
+    $ew = [int][Math]::Ceiling(($cw + 2 * $cm) * $s); $eh = [int][Math]::Ceiling(($ch + 2 * $cm) * $s)
+    Info ("展开 {0}x{1} -> 折叠 {2}x{3}" -f $r0.Width, $r0.Height, $r2.Width, $r2.Height)
+    Check ($r2.Width -eq $ew -and $r2.Height -eq $eh) "折叠后是紧凑的小图标（期望 ${ew}x${eh}，实际 $($r2.Width)x$($r2.Height)）"
+    Save-Shot $a 'collapse'
+
+    # 3) 双击折叠后的小图标 → 恢复
+    $x3 = $r2.Left + [int](54 * $s); $y3 = $r2.Top + [int](61 * $s)
+    Invoke-WithMouse {
+        if (-not (Aim $a $x3 $y3)) { return }
+        DoubleClick-Send $a $x3 $y3
+    }
+    if ($script:Skipped) { return }
+    Start-Sleep -Milliseconds 700
+    $r3 = Rect-Of $a
+    Check ($r3.Width -eq $r0.Width -and $r3.Height -eq $r0.Height) '双击折叠图标恢复为原来的尺寸'
 }
 
 # ---------------------------------------------------------------- 测试：目录丢失
@@ -820,18 +992,23 @@ function Test-MultiSelect {
     if ($items.Count -lt 3) { return }
 
     # 面板默认 420x300 物理像素，高分屏下显示区域只有一两行条目，没有底部空白；
-    # 按 DIP×缩放 把面板拉大（500x560 DIP），让视口底部留出空白区域给框选起点
-    [void][W]::SetWindowPos($a, [IntPtr]::Zero, $r.Left, $r.Top, [int](500 * $s), [int](560 * $s), 0x0004 -bor 0x0010)
+    # 按 DIP×缩放 把面板拉大（500x700 DIP），让视口底部留出空白区域给框选起点
+    [void][W]::SetWindowPos($a, [IntPtr]::Zero, $r.Left, $r.Top, [int](500 * $s), [int](700 * $s), 0x0004 -bor 0x0010)
     Start-Sleep -Milliseconds 900
     $r = Rect-Of $a
     $items = @(Find-Elements $a ([System.Windows.Automation.ControlType]::ListItem))
 
     # 1) 空白处按下 → 拖动框住条目 → 按住时截图 → 松开。
-    #    起点在视口底部空白，终点越过第一行条目上方，选框盖住整个条目区
+    #    起点在视口底部空白，终点越过第一行条目上方，选框盖住整个条目区。
+    #    前面测试留下的格子位置可能让最底行贴近视口底部，
+    #    所以起点从最靠下条目的底边再往下取，确保落在真正的空白处
     $rects = @(); foreach ($it in $items[0..2]) { $rects += $it.Current.BoundingRectangle }
     $minTop = ($rects | ForEach-Object { $_.Top } | Measure-Object -Minimum).Minimum
     $maxX = ($rects | ForEach-Object { $_.Right } | Measure-Object -Maximum).Maximum
-    $sx = $r.Left + [int](30 * $s); $sy = $r.Bottom - [int](30 * $s)
+    $maxBottom = ($items | ForEach-Object { $_.Current.BoundingRectangle.Bottom } | Measure-Object -Maximum).Maximum
+    $sx = $r.Left + [int](30 * $s)
+    $sy = [int]$maxBottom + [int](20 * $s)
+    if ($sy -gt $r.Bottom - [int](30 * $s)) { $sy = $r.Bottom - [int](30 * $s) }
     $ex = [int]$maxX + 20; $ey = [int]$minTop - 20
     Invoke-WithMouse {
         if (-not (Aim $a $sx $sy)) { return }
@@ -840,7 +1017,9 @@ function Test-MultiSelect {
             [void][W]::SendMouse(($sx + [int](($ex - $sx) * $i / 8)), ($sy + [int](($ey - $sy) * $i / 8)), 0)
             Start-Sleep -Milliseconds 40
         }
-        Start-Sleep -Milliseconds 300
+        # 停留在列表上沿以外 1.5 秒：ListBox 自带的拖动自动滚动计时器（SystemIdle 优先级、约 400ms 一次）会把
+        # 选择改成单独一条（修复前此断言为概率性失败，塌缩窗口约 46ms / 周期约 400ms；修复后必然 PASS）
+        Start-Sleep -Milliseconds 1500
         Save-Shot $a 'multiselect-band'
         [void][W]::SendMouse($ex, $ey, [W]::MouseLeftUp)
     }
@@ -848,6 +1027,18 @@ function Test-MultiSelect {
     Start-Sleep -Milliseconds 400
     $count = Selected-Count $a
     Check ($count -ge 3) "空白处拖动框选，选中 $count 个条目（≥3）"
+    if ($count -lt 3) {
+        # 诊断：列出实际选中的条目名称，并在 2 秒后复读一次（区分瞬时 UIA 读数与应用状态）
+        $list = Find-ById $a ([System.Windows.Automation.ControlType]::List) 'ItemList'
+        if ($list) {
+            try {
+                $sel = $list.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
+                Info ("  选中详情: " + (($sel | ForEach-Object { $_.Current.Name }) -join ','))
+            } catch { Info "  选中详情读取失败: $($_.Exception.Message)" }
+        }
+        Start-Sleep -Milliseconds 2000
+        Info ("  2 秒后复读: 选中 " + (Selected-Count $a) + " 个条目")
+    }
     Save-Shot $a 'multiselect-selected'
 
     # 2) 点击标题栏让面板拿到焦点 → Ctrl+A 全选 → Delete 删除，三步紧凑连做，减少前台易主的机会
@@ -1035,13 +1226,24 @@ function Test-DragSettings {
 
 # ---------------------------------------------------------------- 测试：右键菜单集成
 function Test-CtxMenu {
-    $filesKey = 'Software\Classes\AllFilesystemObjects\shell\DeskDrawer'
-    $bgKey = 'Software\Classes\Directory\Background\shell\DeskDrawer'
+    $filesKey = 'Software\Classes\*\shell\DeskDrawer'
+    $foldersKey = 'Software\Classes\Directory\shell\DeskDrawer'
+    $folderBgKey = 'Software\Classes\Directory\Background\shell\DeskDrawer'
+    $desktopKey = 'Software\Classes\DesktopBackground\shell\DeskDrawer'
+    $legacyKey = 'Software\Classes\AllFilesystemObjects\shell\DeskDrawer'
     $cfgPath = Join-Path $DataRoot 'config.json'
-    function Reg-Exists([string]$p) { Test-Path ("HKCU:\" + $p) }
+    # 路径里有 *：PowerShell 的 Test-Path / Get-Item 会把它当通配符，必须用 -LiteralPath
+    function Reg-Exists([string]$p) { return (Test-Path -LiteralPath ("HKCU:" + $p)) }
     function Reg-Value([string]$p, [string]$name) {
-        $k = Get-Item ("HKCU:\" + $p) -ErrorAction SilentlyContinue
-        if ($k) { $k.GetValue($name) }
+        $k = Get-Item -LiteralPath ("HKCU:" + $p) -ErrorAction SilentlyContinue
+        if ($k) { return $k.GetValue($name) }
+        return $null
+    }
+    # 某个根键下 shell 子键里的动词名（排好序，逗号连接）
+    function Verb-List([string]$p) {
+        $k = Get-Item -LiteralPath ("HKCU:" + $p + '\shell') -ErrorAction SilentlyContinue
+        if ($k) { return (@($k.GetSubKeyNames() | Sort-Object) -join ',') }
+        return ''
     }
     function Folder-By-Id([string]$id) {
         return ((Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json).folders | Where-Object { $_.id -eq $id })
@@ -1054,31 +1256,68 @@ function Test-CtxMenu {
     Set-Content -Path (Join-Path $DataRoot 'A\hello.txt') -Value 'hello'
     Start-Sleep -Milliseconds 1500
 
-    # 1) 开关打开时两个根键与关键值都写入
-    Check ((Reg-Exists $filesKey) -and (Reg-Exists $bgKey)) '右键菜单的两个根键已写入 HKCU'
-    Check (((Reg-Value $filesKey 'SubCommands') -ne $null) -and ((Reg-Value $bgKey 'SubCommands') -ne $null)) 'SubCommands 级联标记存在'
-    $def = Reg-Value $filesKey ''
-    Check ($def -eq '桌面抽屉') "根键默认值为「桌面抽屉」（实际 $def）"
-    $cmd = Reg-Value ($filesKey + '\shell\to_a\command') ''
-    Check ($cmd -like '*--add-to "a" "%1"*') "to_a 的命令包含 --add-to `"a`" `"%1`"（$cmd）"
-    $openCmd = Reg-Value ($bgKey + '\shell\open_a\command') ''
-    Check ($openCmd -like '*--open "a"*') "open_a 的命令包含 --open `"a`"（$openCmd）"
+    # 0) 旧版本留下的根键：升级后的第一次启动要清掉它，并写入四个新的根键
+    New-Item -Path ("HKCU:" + $legacyKey) -Force | Out-Null
+    Set-ItemProperty -Path ("HKCU:" + $legacyKey) -Name 'MUIVerb' -Value 'old'
+    Stop-App
+    $script:Proc = Start-App
+    Start-Sleep -Milliseconds 1500
+    Check (-not (Reg-Exists $legacyKey)) '旧版本写在 AllFilesystemObjects 下的根键已清除'
+    Check ((Reg-Exists $filesKey) -and (Reg-Exists $foldersKey) -and (Reg-Exists $folderBgKey) -and (Reg-Exists $desktopKey)) '四个根键（文件 / 文件夹 / 文件夹空白处 / 桌面空白处）已写入 HKCU'
 
-    # 2) --add-to b：第二个实例入队即退，主实例合并处理（b 的拖入方式默认是移动）
+    # 1) 每个根键的级联标记
+    $expectedSub = @{ $filesKey = '*\shell\DeskDrawer'; $foldersKey = 'Directory\shell\DeskDrawer'; $folderBgKey = 'Directory\Background\shell\DeskDrawer'; $desktopKey = 'DesktopBackground\shell\DeskDrawer' }
+    foreach ($root in $filesKey, $foldersKey, $folderBgKey, $desktopKey) {
+        $verb = Reg-Value $root 'MUIVerb'; $sub = Reg-Value $root 'ExtendedSubCommandsKey'; $def = Reg-Value $root ''
+        Check ($verb -eq '桌面抽屉' -and $sub -eq $expectedSub[$root] -and $null -eq $def) ("根键 {0}：MUIVerb=「{1}」、ExtendedSubCommandsKey={2}、默认值未设置" -f ($root -replace '^Software\\Classes\\', ''), $verb, $sub)
+    }
+
+    # 2) 四种右键对象各自的菜单项（差异显示）
+    Check ((Verb-List $filesKey) -eq 'a000_a,a001_b,a002_c,d_toggle,e_settings') "文件右键：每个抽屉一项 + 显示/隐藏 + 设置（实际 $(Verb-List $filesKey)）"
+    Check ((Verb-List $foldersKey) -eq 'a000_a,a001_b,a002_c,b_addthis,d_toggle,e_settings') "文件夹右键：每个抽屉一项 + 将此文件夹放到桌面 + 显示/隐藏 + 设置（实际 $(Verb-List $foldersKey)）"
+    Check ((Verb-List $folderBgKey) -eq 'b_addthis,c_newfolder,d_toggle,e_settings') "文件夹空白处：将此文件夹放到桌面 + 新建文件夹 + 显示/隐藏 + 设置（实际 $(Verb-List $folderBgKey)）"
+    Check ((Verb-List $desktopKey) -eq 'c_newfolder,d_toggle,e_settings') "桌面空白处：新建文件夹 + 显示/隐藏 + 设置（实际 $(Verb-List $desktopKey)）"
+
+    # 3) 命令行
+    $cmd = Reg-Value ($filesKey + '\shell\a000_a\command') ''
+    Check ($cmd -like '*--add-to "a" "%1"*') "文件右键的抽屉项：--add-to `"a`" `"%1`"（$cmd）"
+    Check ((Reg-Value ($filesKey + '\shell\a000_a') '') -eq '移动到「测试A」') '抽屉项的文字跟随拖入方式（默认是移动）'
+    $cmd = Reg-Value ($foldersKey + '\shell\a000_a\command') ''
+    Check ($cmd -like '*--add-to "a" "%1"*') "文件夹右键的抽屉项同样是 --add-to（$cmd）"
+    Check ((Reg-Value ($foldersKey + '\shell\b_addthis\command') '') -like '*--add-folder "%1"*') '文件夹右键：将此文件夹放到桌面用 %1'
+    Check ((Reg-Value ($folderBgKey + '\shell\b_addthis\command') '') -like '*--add-folder "%V"*') '文件夹空白处：将此文件夹放到桌面用 %V'
+    Check ((Reg-Value ($folderBgKey + '\shell\c_newfolder\command') '') -like '*--new-folder*') '文件夹空白处：新建文件夹…'
+    Check ((Reg-Value ($desktopKey + '\shell\c_newfolder\command') '') -like '*--new-folder*') '桌面空白处：新建文件夹…'
+    Check ((Reg-Value ($desktopKey + '\shell\d_toggle\command') '') -like '*--toggle-panels*') '桌面空白处：显示 / 隐藏全部面板'
+    Check ((Reg-Value ($desktopKey + '\shell\e_settings\command') '') -like '*--settings*') '桌面空白处：桌面抽屉设置'
+
+    # 4) 不弹界面地构造系统菜单：每种右键对象只有一个「桌面抽屉」入口；旧键下不再有
+    $desk = @([ShellMenu]::TopLevel([string[]]@('Software\Classes\DesktopBackground', 'Software\Classes\Directory\Background')))
+    Check (@($desk | Where-Object { $_ -eq '桌面抽屉' }).Count -eq 1) ("桌面空白处的菜单里只有一个「桌面抽屉」入口（实际顶层：{0}）" -f ($desk -join ' | '))
+    $folderBg = @([ShellMenu]::TopLevel([string[]]@('Software\Classes\Directory\Background')))
+    Check (@($folderBg | Where-Object { $_ -eq '桌面抽屉' }).Count -eq 1) '文件夹空白处的菜单里有一个「桌面抽屉」入口'
+    $file = @([ShellMenu]::TopLevel([string[]]@('Software\Classes\*')))
+    Check (@($file | Where-Object { $_ -eq '桌面抽屉' }).Count -eq 1) '文件的右键菜单里有一个「桌面抽屉」入口'
+    $dir = @([ShellMenu]::TopLevel([string[]]@('Software\Classes\Directory')))
+    Check (@($dir | Where-Object { $_ -eq '桌面抽屉' }).Count -eq 1) '文件夹的右键菜单里有一个「桌面抽屉」入口'
+    $legacy = @([ShellMenu]::TopLevel([string[]]@('Software\Classes\AllFilesystemObjects')))
+    Check (@($legacy | Where-Object { $_ -eq '桌面抽屉' }).Count -eq 0) '旧的 AllFilesystemObjects 下已经没有「桌面抽屉」'
+
+    # 5) --add-to b：第二个实例入队即退，主实例合并处理（b 的拖入方式默认是移动）
     Start-SideInstance @('--add-to', 'b', (Join-Path $DataRoot 'A\hello.txt'))
     Start-Sleep -Milliseconds 2500
     Check ((Test-Path (Join-Path $DataRoot 'B\hello.txt')) -and -not (Test-Path (Join-Path $DataRoot 'A\hello.txt'))) '--add-to b：hello.txt 被移动到 B 目录'
     $b = Panel '测试B'
     Check ($null -ne (Find-ByPrefix $b ([System.Windows.Automation.ControlType]::ListItem) 'hello')) '面板 B 里出现该条目'
 
-    # 3) --add-folder D：出现标题为 D 的新面板，配置里多一项
+    # 6) --add-folder D：出现标题为 D 的新面板，配置里多一项
     New-Item -ItemType Directory -Force -Path (Join-Path $DataRoot 'D') | Out-Null
     Start-SideInstance @('--add-folder', (Join-Path $DataRoot 'D'))
     Start-Sleep -Milliseconds 2500
     Check ((Window-ByTitle 'D') -ne [IntPtr]::Zero) '--add-folder：桌面上出现标题为 D 的新面板'
     Check (@((Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json).folders | Where-Object { $_.name -eq 'D' }).Count -eq 1) '配置里多了文件夹 D'
 
-    # 4) --toggle-panels：全部隐藏 → 再来一次恢复
+    # 7) --toggle-panels：全部隐藏 → 再来一次恢复
     Start-SideInstance @('--toggle-panels')
     Start-Sleep -Milliseconds 1200
     $hiddenOk = $true
@@ -1096,27 +1335,171 @@ function Test-CtxMenu {
     }
     Check $shownOk '再次 toggle：面板恢复显示'
 
-    # 5) --new-folder：弹出新建对话框（PostMessage 关闭，避免真建目录）
+    # 8) --new-folder：弹出新建对话框（PostMessage 关闭，避免真建目录）
     Start-SideInstance @('--new-folder')
     $dlg = Wait-Window '新建文件夹' 5000
     Check ($dlg -ne [IntPtr]::Zero) '--new-folder 弹出新建文件夹对话框'
     if ($dlg -ne [IntPtr]::Zero) { [void][W]::PostMessage($dlg, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
     Start-Sleep -Milliseconds 700
 
-    # 6) --exit：测试实例自己退出
+    # 9) --exit：测试实例自己退出
     Start-SideInstance @('--exit')
     Start-Sleep -Milliseconds 1500
     $gone = $null -eq (Get-Process DeskDrawer -ErrorAction SilentlyContinue | Where-Object { $_.Id -eq $script:Proc.Id })
     Check $gone '--exit 让测试实例退出'
     if (-not $gone) { Stop-App }
 
-    # 7) 关掉开关后重启：两个根键被删除
+    # 10) 关掉开关后重启：五个根键（含旧版键）全部被删除
     $cfg = Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $cfg.settings.addToContextMenu = $false
     $cfg | ConvertTo-Json -Depth 6 | Set-Content $cfgPath -Encoding UTF8
     $script:Proc = Start-App
     Start-Sleep -Milliseconds 1200
-    Check ((-not (Reg-Exists $filesKey)) -and (-not (Reg-Exists $bgKey))) '关掉开关后两个右键菜单根键被删除'
+    Check (@($script:MenuKeys | Where-Object { Reg-Exists $_ }).Count -eq 0) '关掉开关后五个右键菜单根键全部被删除'
+}
+
+# ---------------------------------------------------------------- 测试：图标任意摆放
+# 建一个独立的面板 E（4 个文件），用真实鼠标把图标拖到别的格子：位置要记住、文件不能动；再验证交换、新文件落第一个空格、自动排列开关、重启后保持
+function Test-Arrange {
+    $dirE = Join-Path $DataRoot 'E'
+    if (Test-Path $dirE) { Remove-Item $dirE -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $dirE | Out-Null
+    foreach ($n in 'a1', 'a2', 'a3', 'a4') { Set-Content -Path (Join-Path $dirE "$n.txt") -Value $n }
+    # 引号必须按参数逐个包：整段包成一个字符串会被 PowerShell 并成一个参数，--data-dir 会把后面的 --add-folder 一起吞进路径
+    & $Exe --data-dir "`"$DataRoot`"" --add-folder "`"$dirE`"" | Out-Null
+    $e = Wait-Window 'E' 10000
+    Check ($e -ne [IntPtr]::Zero) '--add-folder E：出现标题为 E 的面板'
+    if ($e -eq [IntPtr]::Zero) { return }
+    Start-Sleep -Milliseconds 2500
+    Move-PanelToFreeSpot $e | Out-Null
+    $s = Scale-Of $e; $r = Rect-Of $e
+    function Folder-E { return @((Read-Config).folders | Where-Object { $_.directory -like '*\E' })[0] }
+    function Cell-Of([string]$name) {
+        $p = (Folder-E).iconPositions.$name
+        if ($p) { return "($($p.col),$($p.row))" }
+        return '(无)'
+    }
+    function Item-Top([string]$name) {
+        $item = Find-ByPrefix $e ([System.Windows.Automation.ControlType]::ListItem) $name
+        if (-not $item) { return -1 }
+        return [int]$item.Current.BoundingRectangle.Top
+    }
+    # 格子中心的屏幕坐标。图标区原点在窗口左上角的 (17, 47) DIP：阴影 10 + 边框 1 + 列表左边距 6；阴影 10 + 边框 1 + 标题栏 36。格子 76x98
+    function Cell-Point([int]$col, [int]$row) {
+        return (Pt ($r.Left + [int]((17 + $col * 76 + 38) * $s)) ($r.Top + [int]((47 + $row * 98 + 49) * $s)))
+    }
+    # 用真实鼠标把条目拖到屏幕坐标 ($ex, $ey)，节奏沿用 Test-DragOut（OLE 拖动需要足够的时间）
+    function Drag-ItemTo([string]$name, [int]$ex, [int]$ey) {
+        $el = Find-ByPrefix $e ([System.Windows.Automation.ControlType]::ListItem) $name
+        if (-not $el) { Check $false "面板 E 里找到「$name」条目"; return $false }
+        $ra = $el.Current.BoundingRectangle
+        $sx = [int]($ra.Left + $ra.Width / 2); $sy = [int]($ra.Top + $ra.Height / 2)
+        Invoke-WithMouse {
+            if (-not (Aim $e $sx $sy)) { return }
+            [void][W]::SendMouse($ex, $ey, 0); Start-Sleep -Milliseconds 250
+            $now = New-Object W+POINT; [void][W]::GetCursorPos([ref]$now)
+            if ([Math]::Abs($now.X - $ex) -gt 3 -or [Math]::Abs($now.Y - $ey) -gt 3) { $script:Skipped = $true; Info 'SKIP  光标没有落到目标位置'; return }
+            [void][W]::SendMouse($sx, $sy, [W]::MouseLeftDown); Start-Sleep -Milliseconds 150
+            for ($i = 1; $i -le 10; $i++) {
+                [void][W]::SendMouse(($sx + [int](($ex - $sx) * $i / 10)), ($sy + [int](($ey - $sy) * $i / 10)), 0)
+                Start-Sleep -Milliseconds 60
+            }
+            Start-Sleep -Milliseconds 400
+            [void][W]::SendMouse($ex, $ey, [W]::MouseLeftUp)
+        }
+        if ($script:Skipped) { return $false }
+        Start-Sleep -Milliseconds 1200
+        return $true
+    }
+
+    # 1) 初始：按名称顺序排满格子，位置写入配置；默认不是自动排列
+    Check ((Folder-E).autoArrange -eq $false) '默认不强制自动排列（autoArrange = false）'
+    Check ((Cell-Of 'a1.txt') -eq '(0,0)' -and (Cell-Of 'a2.txt') -eq '(1,0)' -and (Cell-Of 'a3.txt') -eq '(2,0)' -and (Cell-Of 'a4.txt') -eq '(3,0)') "初始按名称顺序排格子（a1$(Cell-Of 'a1.txt') a2$(Cell-Of 'a2.txt') a3$(Cell-Of 'a3.txt') a4$(Cell-Of 'a4.txt')）"
+    Save-Shot $e 'arrange-before'
+
+    # 2) 把 a1 拖到空格子 (1,1)：只改位置，文件不动
+    $to = Cell-Point 1 1
+    if (-not (Drag-ItemTo 'a1' $to.X $to.Y)) { return }
+    Check (Test-Path (Join-Path $dirE 'a1.txt')) '拖动后文件还在原目录（只是调整位置，不是移动文件）'
+    Check ((Cell-Of 'a1.txt') -eq '(1,1)') "a1 被拖到 (1,1) 并记住（实际 $(Cell-Of 'a1.txt')）"
+
+    # 3) 拖到已有图标的格子上 = 交换位置：a2 (1,0) 拖到 a1 所在的格子
+    $el = Find-ByPrefix $e ([System.Windows.Automation.ControlType]::ListItem) 'a1'
+    if (-not $el) { Check $false '拖动后仍能找到 a1 条目'; return }
+    $ra = $el.Current.BoundingRectangle
+    $to = Pt ([int]($ra.Left + $ra.Width / 2)) ([int]($ra.Top + $ra.Height / 2))
+    if (-not (Drag-ItemTo 'a2' $to.X $to.Y)) { return }
+    Check ((Cell-Of 'a2.txt') -eq '(1,1)' -and (Cell-Of 'a1.txt') -eq '(1,0)') "拖到已占用的格子会和对方交换位置（a2$(Cell-Of 'a2.txt') a1$(Cell-Of 'a1.txt')）"
+
+    # 4) 新文件落在第一个空格子：a0.txt 应到 (0,0)
+    Set-Content -Path (Join-Path $dirE 'a0.txt') -Value 'a0'
+    Start-Sleep -Milliseconds 2000
+    Check ((Cell-Of 'a0.txt') -eq '(0,0)') "新文件落在第一个空格子 (0,0)（实际 $(Cell-Of 'a0.txt')）"
+
+    # 5) 自动排列：按名称顺序重排；关掉后回到手动摆放的位置
+    $menu = Open-TitleMenu $e
+    if ($script:Skipped -or $menu -eq [IntPtr]::Zero) { return }
+    Check (Invoke-MenuItem $menu '自动排列图标') '面板菜单里有“自动排列图标”'
+    Start-Sleep -Milliseconds 1000
+    Check ((Folder-E).autoArrange -eq $true) '自动排列已打开并保存'
+    # 自动排列不写配置（保存的手动位置要保留），所以视觉顺序用 UIA 的实际条目矩形核对：
+    # 按读取顺序（先上后左）排一遍，名称序必须是 a0..a4。列数随面板宽度而定，不断言固定行号
+    $items = @(Find-Elements $e ([System.Windows.Automation.ControlType]::ListItem))
+    $sorted = @($items | Sort-Object { [int]$_.Current.BoundingRectangle.Top }, { [int]$_.Current.BoundingRectangle.Left })
+    $got = @($sorted | ForEach-Object { $_.Current.Name })
+    $orderOk = $got.Count -eq 5
+    for ($k = 0; $k -lt 5 -and $orderOk; $k++) {
+        if (-not $got[$k]) { $orderOk = $false; break }
+        if (-not $got[$k].StartsWith("a$k")) { $orderOk = $false }
+    }
+    Check $orderOk "自动排列：条目按名称顺序铺格（实际 $($got -join ',')）"
+    # a4 是第 5 个：行号 = 4/列数，列数由 UIA 坐标的去重左边数得出
+    $cols = @($items | ForEach-Object { $_.Current.BoundingRectangle.Left } | Sort-Object -Unique).Count
+    if ($cols -lt 1) { $cols = 1 }
+    Check ([Math]::Abs((Item-Top 'a4') - (Item-Top 'a1') - [Math]::Floor(4 / $cols) * 98 * $s) -le 4) "自动排列：a4 与 a1 的行距符合列数（列数 $cols，a1.top=$(Item-Top 'a1') a4.top=$(Item-Top 'a4')）"
+    Save-Shot $e 'arrange-auto'
+    $menu = Open-TitleMenu $e
+    if ($script:Skipped -or $menu -eq [IntPtr]::Zero) { return }
+    Check (Invoke-MenuItem $menu '自动排列图标') '面板菜单：关闭自动排列'
+    Start-Sleep -Milliseconds 1000
+    Check ((Folder-E).autoArrange -eq $false) '自动排列已关闭'
+    Check ([Math]::Abs((Item-Top 'a4') - (Item-Top 'a1')) -le 4) '关闭自动排列后图标回到手动摆放的位置（a4 和 a1 同一行）'
+    Check ((Cell-Of 'a2.txt') -eq '(1,1)' -and (Cell-Of 'a0.txt') -eq '(0,0)') "手动摆放的位置在开关前后保持不变（a2$(Cell-Of 'a2.txt') a0$(Cell-Of 'a0.txt')）"
+
+    # 6) 重启后位置还在
+    Stop-App
+    $script:Proc = Start-App
+    Start-Sleep -Milliseconds 1500
+    Check ((Cell-Of 'a2.txt') -eq '(1,1)' -and (Cell-Of 'a0.txt') -eq '(0,0)' -and (Cell-Of 'a1.txt') -eq '(1,0)') '重启应用后手动摆放的位置保持不变'
+
+    # 7) 面板拖窄：放不下的图标临时挪位，但保存的格子不变；拖宽后回到原位
+    $e = Wait-Window 'E' 8000
+    if ($e -eq [IntPtr]::Zero) { Check $false '重启后面板 E 还在'; return }
+    Move-PanelToFreeSpot $e | Out-Null
+    $s = Scale-Of $e; $r = Rect-Of $e
+    $wide = $r.Width
+    # 宽度对齐到 3 列（和 SnapSize 同一个公式：36 + 列数 × 76）
+    $narrow = [int][Math]::Ceiling((36 + 3 * 76) * $s) + 1
+    [void][W]::SetWindowPos($e, [IntPtr]::Zero, $r.Left, $r.Top, $narrow, $r.Height, 0x0002 -bor 0x0010)
+    Start-Sleep -Milliseconds 1200
+    Check ((Cell-Of 'a4.txt') -eq '(3,0)') "面板拖窄后 a4 保存的格子仍是 (3,0)（实际 $(Cell-Of 'a4.txt')）"
+    Check ([Math]::Abs((Item-Top 'a4') - (Item-Top 'a3') - 98 * $s) -le 4) "面板拖窄后放不下的 a4 临时挪到下一行（a3.top=$(Item-Top 'a3') a4.top=$(Item-Top 'a4')）"
+    [void][W]::SetWindowPos($e, [IntPtr]::Zero, $r.Left, $r.Top, $wide, $r.Height, 0x0002 -bor 0x0010)
+    Start-Sleep -Milliseconds 1200
+    Check ([Math]::Abs((Item-Top 'a4') - (Item-Top 'a3')) -le 4) '面板拖宽后 a4 回到原来的位置（和 a3 同一行）'
+
+    # 8) 图标放大再缩小：位置同样不被改写
+    $menu = Open-TitleMenu $e
+    if ($script:Skipped -or $menu -eq [IntPtr]::Zero) { return }
+    Check (Invoke-SubMenuItem $menu '图标大小' '特大') '菜单：图标大小 → 特大'
+    Start-Sleep -Milliseconds 1500
+    Check ((Cell-Of 'a4.txt') -eq '(3,0)' -and (Cell-Of 'a2.txt') -eq '(1,1)') "图标放大后保存的格子不变（a4$(Cell-Of 'a4.txt') a2$(Cell-Of 'a2.txt')）"
+    $menu = Open-TitleMenu $e
+    if ($script:Skipped -or $menu -eq [IntPtr]::Zero) { return }
+    Check (Invoke-SubMenuItem $menu '图标大小' '中') '菜单：图标大小 → 中'
+    Start-Sleep -Milliseconds 1500
+    Check ([Math]::Abs((Item-Top 'a4') - (Item-Top 'a3')) -le 4) '图标大小切回来之后 a4 回到原来的位置（和 a3 同一行）'
+    Check ((Cell-Of 'a0.txt') -eq '(0,0)' -and (Cell-Of 'a1.txt') -eq '(1,0)' -and (Cell-Of 'a2.txt') -eq '(1,1)') '图标大小来回切换后手动摆放的位置都不变'
 }
 
 # ---------------------------------------------------------------- 测试：单实例与设置窗口
@@ -1333,6 +1716,27 @@ function Test-Manage {
     Start-Sleep -Milliseconds 400
     $dir = $edits[1].GetCurrentPattern($value).Current.Value
     Check ($dir -eq (Join-Path $DataRoot 'UIA新建')) "输入名称后存储目录自动跟随名称（$dir）"
+    # 再改两次名称：目录必须一直跟着（回归：以前只有第一次改动会跟随）
+    $edits[0].GetCurrentPattern($value).SetValue('UIA')
+    Start-Sleep -Milliseconds 400
+    $dir = $edits[1].GetCurrentPattern($value).Current.Value
+    Check ($dir -eq (Join-Path $DataRoot 'UIA')) "第二次修改名称后存储目录仍然跟随（$dir）"
+    $edits[0].GetCurrentPattern($value).SetValue('UIA新建')
+    Start-Sleep -Milliseconds 400
+    $dir = $edits[1].GetCurrentPattern($value).Current.Value
+    Check ($dir -eq (Join-Path $DataRoot 'UIA新建')) "第三次修改名称后存储目录仍然跟随（$dir）"
+    # 用户直接改了存储目录框：之后名称再变，目录不再跟着动
+    $manual = Join-Path $DataRoot '手动目录'
+    $edits[1].GetCurrentPattern($value).SetValue($manual)
+    Start-Sleep -Milliseconds 400
+    $edits[0].GetCurrentPattern($value).SetValue('UIA改名')
+    Start-Sleep -Milliseconds 400
+    $dir = $edits[1].GetCurrentPattern($value).Current.Value
+    Check ($dir -eq $manual) "手动修改过存储目录后，名称变化不再带动目录（$dir）"
+    # 改回名称；目录框已经被手动改过，需要手动指回要创建的目录
+    $edits[0].GetCurrentPattern($value).SetValue('UIA新建')
+    $edits[1].GetCurrentPattern($value).SetValue((Join-Path $DataRoot 'UIA新建'))
+    Start-Sleep -Milliseconds 300
     $okBtn = Find-ByPrefix $dlg ([System.Windows.Automation.ControlType]::Button) '确定'
     if ($okBtn) { $okBtn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
     Wait-Async $inv
@@ -1394,6 +1798,7 @@ try {
             'dragout' { Test-DragOut }
             'dragsettings' { Test-DragSettings }
             'ctxmenu' { Test-CtxMenu }
+            'arrange' { Test-Arrange }
             'settings' { Test-Settings }
             'theme' { Test-Theme }
             'manage' { Test-Manage }
@@ -1416,9 +1821,8 @@ finally {
     Stop-App
     # 无论如何都把启动项恢复成测试前的样子（包括用户旧版实例的 DesktopFolders 值）
     Restore-RunValues
-    # 测试写入的右键菜单注册表键：只删这两个键，不碰别的
-    Remove-Item 'HKCU:\Software\Classes\AllFilesystemObjects\shell\DeskDrawer' -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item 'HKCU:\Software\Classes\Directory\Background\shell\DeskDrawer' -Recurse -Force -ErrorAction SilentlyContinue
+    # 把用户自己的右键菜单键恢复成测试前的样子
+    Restore-ContextMenuKeys
 }
 Write-Host "`n失败项: $script:Fail" -ForegroundColor $(if ($script:Fail -eq 0) { 'Green' } else { 'Red' })
 exit $script:Fail
