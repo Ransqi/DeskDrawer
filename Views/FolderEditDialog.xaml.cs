@@ -14,6 +14,8 @@ public partial class FolderEditDialog : Window
     private readonly bool _editing;
     private string _originalDirectory = "";
     private bool _directoryEdited;
+    // 程序自己把目录框改跟着名称走时为真：这次改动不算用户手动修改
+    private bool _syncingDirectory;
     private bool _ready;
 
     public FolderEditDialog()
@@ -65,10 +67,11 @@ public partial class FolderEditDialog : Window
         };
     }
 
-    // 名称改动时，只要用户没有手动改过目录，就让目录跟着名称走
+    // 名称改动时，只要用户没有手动改过目录，就让目录一直跟着名称走
     private void Field_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (!_ready)
+        // 目录框的变化来自程序自己的同步：直接返回，不能把 _directoryEdited 置真
+        if (!_ready || _syncingDirectory)
         {
             return;
         }
@@ -78,7 +81,19 @@ public partial class FolderEditDialog : Window
         }
         else if (!_directoryEdited)
         {
-            TxtDir.Text = Path.Combine(App.Host.Settings.DefaultRoot, FolderName.Length == 0 ? "新建文件夹" : FolderName);
+            _syncingDirectory = true;
+            try
+            {
+                TxtDir.Text = Path.Combine(App.Host.Settings.DefaultRoot, FolderName.Length == 0 ? "新建文件夹" : FolderName);
+            }
+            catch (ArgumentException)
+            {
+                // 名称里暂时有非法字符，组合不出合法路径：保留上一次的目录，确定按钮本来就会被 Validate 禁用
+            }
+            finally
+            {
+                _syncingDirectory = false;
+            }
         }
         Validate();
     }
