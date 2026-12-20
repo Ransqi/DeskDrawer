@@ -141,7 +141,12 @@ namespace DeskDrawer
             ContextMenuService.Apply(Settings, Config.Config.Folders, ExePath);
             if (firstRun)
             {
-                Tray.ShowBalloon("桌面抽屉已启动", "右键托盘图标可以新建文件夹；把桌面图标拖进面板即可收纳。");
+                var hint = "右键托盘图标可以新建文件夹；把桌面图标拖进面板即可收纳。";
+                if (Config.ConfigFileCreated)
+                {
+                    hint = "已创建配置文件：" + Config.ConfigPath + Environment.NewLine + hint;
+                }
+                Tray.ShowBalloon("桌面抽屉已启动", hint);
             }
 
             // 冷启动自带的请求：面板都建好了再处理

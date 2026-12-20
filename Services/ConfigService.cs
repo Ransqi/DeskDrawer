@@ -11,7 +11,7 @@ using DeskDrawer.Models;
 
 namespace DeskDrawer.Services;
 
-/// Config reading, writing, and save scheduling. The data directory is determined in this order: --data-dir argument > config.json next to the exe (portable mode) > %APPDATA%\DeskDrawer.
+/// Config reading, writing, and save scheduling. The data directory is determined in this order: --data-dir argument > %APPDATA%\DeskDrawer.
 public sealed class ConfigService
 {
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -45,6 +45,9 @@ public sealed class ConfigService
 
     public bool IsFirstRun { get; private set; }
 
+    /// 本次启动是否新建了 config.json（文件缺失或损坏重建后立即落盘），用于在启动时弹提示告知用户。
+    public bool ConfigFileCreated { get; private set; }
+
     public event Action? Saved;
 
     public static string ResolveDataDir(string[] args)
@@ -55,11 +58,6 @@ public sealed class ConfigService
             {
                 return Path.GetFullPath(args[i + 1]);
             }
-        }
-        var exeDir = AppContext.BaseDirectory;
-        if (File.Exists(Path.Combine(exeDir, "config.json")))
-        {
-            return exeDir;
         }
         var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         var dataDir = Path.Combine(appData, "DeskDrawer");
@@ -98,32 +96,39 @@ public sealed class ConfigService
         Directory.CreateDirectory(DataDir);
         if (!File.Exists(ConfigPath))
         {
-            IsFirstRun = true;
             Config = new AppConfig();
-            FixDefaults();
-            return;
+            IsFirstRun = true;
+            ConfigFileCreated = true;
         }
-
-        try
+        else
         {
-            Config = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(ConfigPath), JsonOpts) ?? new AppConfig();
-            IsFirstRun = !Config.Settings.FirstRunDone;
-        }
-        catch (Exception ex)
-        {
-            Log.Error("配置文件损坏，已备份并重建", ex);
             try
             {
-                File.Copy(ConfigPath, ConfigPath + ".bad-" + DateTime.Now.ToString("yyyyMMddHHmmss"));
+                Config = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(ConfigPath), JsonOpts) ?? new AppConfig();
+                IsFirstRun = !Config.Settings.FirstRunDone;
             }
-            catch
+            catch (Exception ex)
             {
-                // 备份失败也只能重建
+                Log.Error("配置文件损坏，已备份并重建", ex);
+                try
+                {
+                    File.Copy(ConfigPath, ConfigPath + ".bad-" + DateTime.Now.ToString("yyyyMMddHHmmss"));
+                }
+                catch
+                {
+                    // 备份失败也只能重建
+                }
+                Config = new AppConfig();
+                IsFirstRun = true;
+                ConfigFileCreated = true;
             }
-            Config = new AppConfig();
-            IsFirstRun = true;
         }
         FixDefaults();
+        if (ConfigFileCreated)
+        {
+            // 打开时没有可用配置就立即写出文件，再由 AppHost 弹提示告知用户位置
+            SaveNow();
+        }
     }
 
     private void FixDefaults()
