@@ -15,6 +15,16 @@ public sealed class TrayIcon : IDisposable
         var menu = new WinForms.ContextMenuStrip();
         menu.Items.Add("新建文件夹…", null, (_, _) => host.NewFolderDialog());
         menu.Items.Add("显示 / 隐藏全部面板", null, (_, _) => host.TogglePanels());
+
+        var contextMenu = new WinForms.ToolStripMenuItem("添加到右键菜单")
+        {
+            CheckOnClick = true,
+            Checked = host.Settings.AddToContextMenu,
+            ToolTipText = "在文件、文件夹和桌面空白处的右键菜单里加入「桌面抽屉」",
+        };
+        contextMenu.Click += (_, _) => host.SetContextMenuEnabled(contextMenu.Checked);
+        menu.Items.Add(contextMenu);
+
         menu.Items.Add(new WinForms.ToolStripSeparator());
         menu.Items.Add("设置…", null, (_, _) => host.ShowSettings());
         menu.Items.Add(new WinForms.ToolStripSeparator());

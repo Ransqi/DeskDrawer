@@ -20,40 +20,62 @@
   </Window.Resources>
 
   <Grid x:Name="Root">
-    <!-- 展开态：标题栏 + 图标网格 -->
-    <Border x:Name="Chrome" CornerRadius="10" Background="#D91C1C1C" BorderThickness="1" BorderBrush="#30FFFFFF"
+    <!-- 展开态：标题栏 + 图标网格。四周留 10px 透明边距给阴影 -->
+    <Border x:Name="Chrome" Margin="10" CornerRadius="14" Background="#D91C1C1C" BorderThickness="1" BorderBrush="#30FFFFFF"
             MouseRightButtonUp="Chrome_MouseRightButtonUp">
+      <Border.Effect>
+        <DropShadowEffect BlurRadius="14" ShadowDepth="2" Direction="270" Opacity="0.55" Color="Black" />
+      </Border.Effect>
       <Grid>
         <Grid.RowDefinitions>
-          <RowDefinition Height="32" />
+          <RowDefinition Height="36" />
           <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
         <Grid x:Name="TitleBar" Grid.Row="0" Background="Transparent" Cursor="SizeAll" Tag="Interactive"
               MouseLeftButtonDown="TitleBar_MouseLeftButtonDown" MouseMove="DragSource_MouseMove"
               MouseLeftButtonUp="DragSource_MouseLeftButtonUp" LostMouseCapture="DragSource_LostMouseCapture">
+          <Path Data="M2,14 L2,62 L74,62 L74,22 L40,22 L34,14 Z" Fill="#FFC94A" Stretch="Uniform"
+                Width="16" Height="14" HorizontalAlignment="Left" VerticalAlignment="Center"
+                Margin="12,0,0,0" IsHitTestVisible="False" />
           <TextBlock x:Name="TitleText" Text="文件夹" Foreground="#F2FFFFFF" FontSize="13" FontWeight="SemiBold"
-                     VerticalAlignment="Center" Margin="12,0,36,0" TextTrimming="CharacterEllipsis" />
-          <Border x:Name="CollapseButton" Width="24" Height="22" CornerRadius="4" Background="Transparent"
-                  HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,0" Cursor="Hand" Tag="Interactive"
-                  MouseEnter="CollapseButton_MouseEnter" MouseLeave="CollapseButton_MouseLeave"
-                  MouseLeftButtonDown="CollapseButton_MouseLeftButtonDown">
-            <TextBlock x:Name="CollapseGlyph" Text="—" Foreground="#D0FFFFFF" FontSize="13" FontWeight="Bold"
-                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-          </Border>
+                     VerticalAlignment="Center" Margin="34,0,68,0" TextTrimming="CharacterEllipsis" />
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,0">
+            <Border x:Name="MoreButton" Width="24" Height="22" CornerRadius="4" Background="Transparent"
+                    Cursor="Hand" Tag="Interactive"
+                    MouseEnter="TitleButton_MouseEnter" MouseLeave="TitleButton_MouseLeave"
+                    MouseLeftButtonDown="MoreButton_MouseLeftButtonDown">
+              <TextBlock Text="⋯" Foreground="#D0FFFFFF" FontSize="15" FontWeight="Bold"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-4,0,0" />
+            </Border>
+            <Border x:Name="CollapseButton" Width="24" Height="22" CornerRadius="4" Background="Transparent"
+                    Cursor="Hand" Tag="Interactive" Margin="4,0,0,0"
+                    MouseEnter="TitleButton_MouseEnter" MouseLeave="TitleButton_MouseLeave"
+                    MouseLeftButtonDown="CollapseButton_MouseLeftButtonDown">
+              <Grid>
+                <Path Data="M0,0 L4,4 L8,0" Stroke="#D0FFFFFF" StrokeThickness="1.5" Stretch="None"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                      HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,1,0,0" />
+                <!-- 旧的折叠字形保留给代码里赋值用，但不再显示 -->
+                <TextBlock x:Name="CollapseGlyph" Text="—" Visibility="Collapsed" />
+              </Grid>
+            </Border>
+          </StackPanel>
+          <Border Height="1" VerticalAlignment="Bottom" Background="#12FFFFFF" IsHitTestVisible="False" />
         </Grid>
 
-        <!-- 右边距 8 让出滚动条，避免被 6px 的缩放手柄盖住 -->
+        <!-- 右边距 8 让出滚动条，避免被缩放手柄盖住 -->
         <ListBox x:Name="ItemList" Grid.Row="1" Margin="6,0,8,6"
                  Background="Transparent" BorderThickness="0" Padding="0"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  ScrollViewer.VerticalScrollBarVisibility="Auto"
                  ScrollViewer.CanContentScroll="False"
-                 SelectionMode="Single" ItemsSource="{Binding Items}"
+                 SelectionMode="Extended" ItemsSource="{Binding Items}"
                  PreviewMouseLeftButtonDown="ItemList_PreviewMouseLeftButtonDown"
                  PreviewMouseLeftButtonUp="ItemList_PreviewMouseLeftButtonUp"
                  PreviewMouseMove="ItemList_PreviewMouseMove"
-                 PreviewMouseRightButtonUp="ItemList_PreviewMouseRightButtonUp">
+                 PreviewMouseRightButtonUp="ItemList_PreviewMouseRightButtonUp"
+                 LostMouseCapture="ItemList_LostMouseCapture">
           <ListBox.Resources>
             <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBar}" />
           </ListBox.Resources>
@@ -65,23 +87,31 @@
           <ListBox.ItemContainerStyle>
             <Style TargetType="ListBoxItem">
               <Setter Property="Foreground" Value="#F2FFFFFF" />
+              <Setter Property="FocusVisualStyle" Value="{x:Null}" />
               <!-- 自动化名称用显示名，读屏软件和 UI 自动化读到的就是文件名而不是类型名 -->
               <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName}" />
               <Setter Property="Template">
                 <Setter.Value>
                   <ControlTemplate TargetType="ListBoxItem">
-                    <Border x:Name="Bd" Background="Transparent" CornerRadius="6" BorderThickness="1"
+                    <Border x:Name="Bd" Background="Transparent" CornerRadius="8" BorderThickness="1"
                             BorderBrush="Transparent" Padding="0,7,0,3">
                       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
                       <Trigger Property="IsMouseOver" Value="True">
-                        <Setter TargetName="Bd" Property="Background" Value="#1FFFFFFF" />
+                        <Setter TargetName="Bd" Property="Background" Value="#14FFFFFF" />
                       </Trigger>
                       <Trigger Property="IsSelected" Value="True">
-                        <Setter TargetName="Bd" Property="Background" Value="#2EFFFFFF" />
-                        <Setter TargetName="Bd" Property="BorderBrush" Value="#4DFFFFFF" />
+                        <Setter TargetName="Bd" Property="Background" Value="#2A7EB2F0" />
+                        <Setter TargetName="Bd" Property="BorderBrush" Value="#5C7EB2F0" />
                       </Trigger>
+                      <MultiTrigger>
+                        <MultiTrigger.Conditions>
+                          <Condition Property="IsSelected" Value="True" />
+                          <Condition Property="IsMouseOver" Value="True" />
+                        </MultiTrigger.Conditions>
+                        <Setter TargetName="Bd" Property="Background" Value="#337EB2F0" />
+                      </MultiTrigger>
                     </ControlTemplate.Triggers>
                   </ControlTemplate>
                 </Setter.Value>
@@ -97,8 +127,15 @@
                   <Border x:Name="Placeholder" CornerRadius="6" Background="#1FFFFFFF" Visibility="Collapsed" />
                   <Image Source="{Binding Icon}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
                 </Grid>
-                <TextBlock Text="{Binding DisplayName}" Foreground="#F2FFFFFF" FontSize="12" TextAlignment="Center"
-                           TextTrimming="CharacterEllipsis" Margin="0,5,0,0" />
+                <!-- 名称最多两行：下面一层深色向下偏 1px 当描影，上面一层正常显示 -->
+                <Grid Height="32" Margin="0,5,0,0">
+                  <TextBlock Text="{Binding DisplayName}" Foreground="#B3000000" FontSize="12" TextAlignment="Center"
+                             TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="16"
+                             LineStackingStrategy="BlockLineHeight" Margin="0,1,0,0" />
+                  <TextBlock Text="{Binding DisplayName}" Foreground="#F2FFFFFF" FontSize="12" TextAlignment="Center"
+                             TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="16"
+                             LineStackingStrategy="BlockLineHeight" />
+                </Grid>
               </StackPanel>
               <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding Icon}" Value="{x:Null}">
@@ -109,12 +146,35 @@
           </ListBox.ItemTemplate>
         </ListBox>
 
-        <TextBlock x:Name="EmptyHint" Grid.Row="1" Text="把文件或快捷方式拖到这里" Foreground="#66FFFFFF" FontSize="13"
-                   HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Visibility="Collapsed" />
+        <!-- 框选多选的选框画在这里：和 ItemList 同一单元格、同一留白，不拦截鼠标 -->
+        <Canvas x:Name="BandLayer" Grid.Row="1" Margin="6,0,8,6" IsHitTestVisible="False" ClipToBounds="True" />
+
+        <!-- 空状态：虚线框 + 文件夹加号 -->
+        <Grid x:Name="EmptyHint" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+              IsHitTestVisible="False" Visibility="Collapsed" Margin="0,0,4,4">
+          <Rectangle RadiusX="10" RadiusY="10" Fill="#0A7EB2F0" Stroke="#2E7EB2F0" StrokeDashArray="4 3"
+                     StrokeThickness="1" Stretch="Fill" />
+          <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="26,20">
+            <Grid Width="36" Height="30" HorizontalAlignment="Center">
+              <Path Data="M2,9 L2,23 Q2,25 4,25 L32,25 Q34,25 34,23 L34,11 Q34,9 32,9 L17,9 L14,6 L4,6 Q2,6 2,8 Z"
+                    Fill="#66FFFFFF" Stretch="Uniform" />
+              <Path Data="M0,3 L6,3 M3,0 L3,6" Stroke="#66FFFFFF" StrokeThickness="1.6"
+                    StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                    HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,3,6" />
+            </Grid>
+            <TextBlock Text="把文件或快捷方式拖到这里" Foreground="#A0FFFFFF" FontSize="13"
+                       Margin="0,8,0,0" HorizontalAlignment="Center" />
+          </StackPanel>
+        </Grid>
 
         <!-- 绑定目录不存在时的提示 -->
-        <Border x:Name="MissingPanel" Grid.Row="0" Grid.RowSpan="2" Background="#F0222222" CornerRadius="9" Visibility="Collapsed">
+        <Border x:Name="MissingPanel" Grid.Row="0" Grid.RowSpan="2" Background="#F21C1C1C" CornerRadius="13" Visibility="Collapsed">
           <StackPanel VerticalAlignment="Center" Margin="16">
+            <Grid Width="32" Height="28" HorizontalAlignment="Left" Margin="0,0,0,6">
+              <Path Data="M16,1 L31,28 L1,28 Z" Fill="#E8A33D" Stretch="None" />
+              <Path Data="M14.6,10 L17.4,10 L16.8,20 L15.2,20 Z M14.6,22.4 L17.4,22.4 L17.4,25 L14.6,25 Z"
+                    Fill="#1C1C1C" Stretch="None" />
+            </Grid>
             <TextBlock x:Name="MissingText" Foreground="#F2FFFFFF" FontSize="12" TextWrapping="Wrap" />
             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
               <Button Content="重新创建目录" Click="RecreateDir_Click" Margin="0,0,8,0" />
@@ -124,9 +184,9 @@
         </Border>
 
         <!-- 拖拽经过时的落点提示 -->
-        <Border x:Name="DropHint" Grid.Row="0" Grid.RowSpan="2" Background="#404A90E2" CornerRadius="9"
+        <Border x:Name="DropHint" Grid.Row="0" Grid.RowSpan="2" Background="#264A90E2" CornerRadius="13"
                 BorderThickness="1" BorderBrush="#807EB2F0" Visibility="Collapsed" IsHitTestVisible="False">
-          <Border Background="#D9202020" CornerRadius="6" Padding="14,8" HorizontalAlignment="Center" VerticalAlignment="Center">
+          <Border Background="#E6202020" CornerRadius="8" Padding="16,9" HorizontalAlignment="Center" VerticalAlignment="Center">
             <TextBlock x:Name="DropHintText" Foreground="White" FontSize="13" />
           </Border>
         </Border>
@@ -134,25 +194,32 @@
     </Border>
 
     <!-- 折叠态：安卓风格的文件夹小图标 -->
-    <Border x:Name="CollapsedView" CornerRadius="18" Background="#D91C1C1C" BorderThickness="1" BorderBrush="#30FFFFFF"
-            Width="104" Height="126" Visibility="Collapsed" Cursor="SizeAll"
+    <Border x:Name="CollapsedView" Margin="10" CornerRadius="22" Background="#D91C1C1C" BorderThickness="1" BorderBrush="#30FFFFFF"
+            Width="124" Height="146" Visibility="Collapsed" Cursor="SizeAll"
             MouseLeftButtonDown="CollapsedView_MouseLeftButtonDown" MouseMove="DragSource_MouseMove"
             MouseLeftButtonUp="DragSource_MouseLeftButtonUp" LostMouseCapture="DragSource_LostMouseCapture"
             MouseRightButtonUp="Chrome_MouseRightButtonUp">
+      <Border.Effect>
+        <DropShadowEffect BlurRadius="14" ShadowDepth="2" Direction="270" Opacity="0.55" Color="Black" />
+      </Border.Effect>
       <StackPanel>
-        <Grid Width="76" Height="76" Margin="0,8,0,2">
+        <Grid Width="76" Height="76" Margin="0,10,0,2">
           <!-- 空文件夹时显示的文件夹图形 -->
           <Path x:Name="FolderGlyph" Data="M2,14 L2,62 L74,62 L74,22 L40,22 L34,14 Z" Fill="#E6F59E0B"
                 Stretch="Uniform" Width="48" Height="48" />
           <UniformGrid x:Name="PreviewGrid" Rows="2" Columns="2" />
         </Grid>
-        <TextBlock x:Name="CollapsedName" Foreground="#F2FFFFFF" FontSize="12" TextAlignment="Center"
-                   TextTrimming="CharacterEllipsis" Margin="4,0" />
+        <Grid Height="15" Margin="4,0">
+          <TextBlock x:Name="CollapsedName" Text="文件夹" Foreground="#B3000000" FontSize="11" TextAlignment="Center"
+                     TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
+          <TextBlock Text="{Binding Text, ElementName=CollapsedName}" Foreground="#F2FFFFFF" FontSize="11"
+                     TextAlignment="Center" TextTrimming="CharacterEllipsis" />
+        </Grid>
       </StackPanel>
     </Border>
 
-    <!-- 8 个方向的缩放手柄 -->
-    <Grid x:Name="GripLayer">
+    <!-- 8 个方向的缩放手柄（和面板一样向内缩 10px，避开透明边距和圆角） -->
+    <Grid x:Name="GripLayer" Margin="10">
       <Grid.RowDefinitions>
         <RowDefinition Height="6" />
         <RowDefinition Height="*" />

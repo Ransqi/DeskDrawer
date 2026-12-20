@@ -27,25 +27,48 @@ public static class AutoStartService
         }
     }
 
-    public static void Set(bool enabled)
-    {
-        try
+        public static void Set(bool enabled)
         {
-            using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey);
-            if (enabled)
+            try
             {
-                // 每次启动都重写一遍，应用换了位置后路径能自动修正
-                key.SetValue(ValueName, Command, Microsoft.Win32.RegistryValueKind.String);
-                key.DeleteValue(LegacyValueName, false);
+                using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey);
+                if (enabled)
+                {
+                    // 每次启动都重写一遍，应用换了位置后路径能自动修正
+                    key.SetValue(ValueName, Command, Microsoft.Win32.RegistryValueKind.String);
+                    key.DeleteValue(LegacyValueName, false);
+                }
+                else
+                {
+                    key.DeleteValue(ValueName, false);
+                }
             }
-            else
+            catch (Exception ex)
             {
-                key.DeleteValue(ValueName, false);
+                Log.Error("设置开机启动失败", ex);
             }
         }
-        catch (Exception ex)
+
+        /// 卸载清理：启动项指向当前 exe 时删除它（指向别的程序时不动）。
+        public static void RemoveIfPointingToCurrentExe()
         {
-            Log.Error("设置开机启动失败", ex);
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
+                if (key == null)
+                {
+                    return;
+                }
+                var value = key.GetValue(ValueName) as string;
+                var current = Environment.ProcessPath;
+                if (value != null && current != null && value.Trim('"').Equals(current, StringComparison.OrdinalIgnoreCase))
+                {
+                    key.DeleteValue(ValueName, false);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("清理启动项失败", ex);
+            }
         }
-    }
 }

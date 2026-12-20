@@ -12,6 +12,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DeskDrawer.Models;
@@ -22,11 +23,12 @@ namespace DeskDrawer.Views;
 /// 桌面上的一个文件夹面板。窗口本身无边框、分层透明，停留在桌面层（见 DesktopLayer）。
 public partial class FolderWindow : Window, INotifyPropertyChanged
 {
-    // 与 XAML 保持一致：ListBox 边距 6/0/8/6 加 1px 边框 = 16；标题栏 32 加下边距 6 和上下边框 = 40
-    private const double PadWidth = 16;
-    private const double PadHeight = 40;
-    private const double CollapsedW = 104;
-    private const double CollapsedH = 126;
+    // 与 XAML 保持一致：ListBox 边距 6/0/8/6 加 1px 边框 = 16，四周阴影边距 10×2 = 20；
+    // 标题栏 36 加下边距 6、上下边框 2、阴影边距 20 = 64；折叠尺寸 104/126 各加 20
+    private const double PadWidth = 36;
+    private const double PadHeight = 64;
+    private const double CollapsedW = 124;
+    private const double CollapsedH = 146;
     private static readonly int[] IconSizes = { 32, 48, 64, 96 };
     private static readonly Brush HoverBrush = Frozen("#1FFFFFFF");
     private static readonly Brush AccentBrush = Frozen("#FF7EB2F0");
@@ -39,6 +41,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     private HwndSource? _source;
     private FolderWatcher? _watcher;
     private int _refreshToken;
+    private bool _refreshPending;
     private bool _shown;
     private bool _closed;
     private bool _boundsApplied;
@@ -50,7 +53,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     private Native.POINT _startMouse;
     private Native.RECT _startRect;
 
-    private ItemEntry? _dragOutItem;
+    private ItemEntry? _pressedItem;
     private Point _dragOutOrigin;
     private bool _draggingOut;
     private bool _oleDragOver;
@@ -68,6 +71,8 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         _taskbarCreatedMsg = Native.RegisterWindowMessage("TaskbarCreated");
         _ctTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(60) };
         _ctTimer.Tick += (_, _) => ClickThroughTick();
+        _bandAutoScroll = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(40) };
+        _bandAutoScroll.Tick += (_, _) => BandAutoScrollTick();
         ApplyConfig();
         StartWatcher();
     }
@@ -82,9 +87,16 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     public double TileWidth => _cfg.IconSize + 28;
 
-    public double TileHeight => _cfg.IconSize + 38;
+    // 图标 + 两行 16px 的名称文字 + 上下留白
+    public double TileHeight => _cfg.IconSize + 50;
 
     public double LabelWidth => _cfg.IconSize + 20;
+
+    /// 生效的拖入方式：文件夹没有单独设置时跟随全局默认。
+    public DropAction DropInAction => _cfg.DropInAction ?? App.Host.Settings.DefaultDropAction;
+
+    /// 生效的拖出方式：文件夹没有单独设置时跟随全局默认。
+    public DropAction DragOutAction => _cfg.DragOutAction ?? App.Host.Settings.DefaultDragOutAction;
 
     private double Scale => _hwnd == IntPtr.Zero ? 1.0 : Native.GetDpiForWindow(_hwnd) / 96.0;
 
@@ -158,6 +170,22 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             UpdateBounds();
             App.Host.Save();
         }
+        else if (msg == Native.WM_SETTINGCHANGE)
+        {
+            // 系统切换深浅色主题时广播 ImmersiveColorSet；“跟随系统”模式下重新应用主题
+            try
+            {
+                var text = Marshal.PtrToStringAuto(lParam);
+                if (text == "ImmersiveColorSet")
+                {
+                    ThemeService.OnSystemSettingChanged();
+                }
+            }
+            catch
+            {
+                // lParam 不是字符串时忽略
+            }
+        }
         else if (_taskbarCreatedMsg != 0 && (uint)msg == _taskbarCreatedMsg)
         {
             // Explorer 重新启动：桌面宿主换了窗口，重新定位
@@ -226,7 +254,11 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         CollapseGlyph.Text = _cfg.IsCollapsed ? "+" : "—";
 
         var alpha = (byte)Math.Round(255 * Math.Clamp(_cfg.Opacity, 0.3, 1.0));
-        var background = new SolidColorBrush(Color.FromArgb(alpha, 0x1C, 0x1C, 0x1C));
+        // 自上而下 #282828 → #181818 的渐变，透明度跟随配置
+        var background = new LinearGradientBrush(
+            Color.FromArgb(alpha, 0x28, 0x28, 0x28),
+            Color.FromArgb(alpha, 0x18, 0x18, 0x18),
+            90);
         background.Freeze();
         Chrome.Background = background;
         CollapsedView.Background = background;
@@ -434,6 +466,9 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         _cfg.IsCollapsed = collapsed;
         ApplyConfig();
         ApplyBounds();
+        // 只在切换时给即将显示的视图做一次淡入
+        var view = collapsed ? (UIElement)CollapsedView : Chrome;
+        view.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)));
         App.Host.Save();
     }
 
@@ -443,9 +478,16 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         SetCollapsed(!_cfg.IsCollapsed);
     }
 
-    private void CollapseButton_MouseEnter(object sender, MouseEventArgs e) => CollapseButton.Background = HoverBrush;
+    /// 标题栏上的“⋯”按钮：在按钮下方弹出面板菜单。
+    private void MoreButton_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        OpenMenu(BuildFolderMenu(), MoreButton, PlacementMode.Bottom);
+    }
 
-    private void CollapseButton_MouseLeave(object sender, MouseEventArgs e) => CollapseButton.Background = Brushes.Transparent;
+    private void TitleButton_MouseEnter(object sender, MouseEventArgs e) => ((Border)sender).Background = HoverBrush;
+
+    private void TitleButton_MouseLeave(object sender, MouseEventArgs e) => ((Border)sender).Background = Brushes.Transparent;
 
     /// 面板中心的屏幕坐标，对话框在它所在的显示器上居中。
     private Native.POINT PanelCenter()
@@ -496,6 +538,15 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         {
             return;
         }
+        // 鼠标手势进行中不重建列表：容器整体换血会让别的条目容器滑到光标下，
+        // 其 OnMouseEnter 会把选择改成那条（NavigateToItem），打断正在进行的拖出/框选。
+        // 注意按下后 Selector 把捕获拿到的是 ListBoxItem，所以要判断 IsMouseCaptureWithin。
+        // 手势结束后由 RunPendingRefresh 补一次。
+        if (_pressedItem != null || _bandActive || ItemList.IsMouseCaptureWithin)
+        {
+            _refreshPending = true;
+            return;
+        }
         var token = ++_refreshToken;
         var dir = _cfg.Directory;
         List<ItemEntry>? fresh;
@@ -513,7 +564,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             return;
         }
 
-        var selectedPath = (ItemList.SelectedItem as ItemEntry)?.FullPath;
+        var selectedPaths = SelectedEntries().Select(i => i.FullPath).ToHashSet();
         var old = _items.ToDictionary(i => i.FullPath);
         _items.Clear();
         MissingPanel.Visibility = fresh == null ? Visibility.Visible : Visibility.Collapsed;
@@ -550,13 +601,21 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         }
         UpdatePreview();
 
-        if (selectedPath != null)
+        // 重建列表后恢复之前所有仍然存在的选中项
+        if (selectedPaths.Count > 0)
         {
-            var again = _items.FirstOrDefault(i => i.FullPath == selectedPath);
-            if (again != null)
-            {
-                ItemList.SelectedItem = again;
-            }
+            ReplaceSelection(_items.Where(i => selectedPaths.Contains(i.FullPath)).ToList());
+        }
+        _refreshPending = false;
+    }
+
+    /// 手势结束后补跑被推迟的刷新；条件仍不满足就留着，等下一次手势结束。
+    private void RunPendingRefresh()
+    {
+        if (_refreshPending && !_bandActive && _pressedItem == null && !ItemList.IsMouseCaptureWithin)
+        {
+            _refreshPending = false;
+            RefreshItems();
         }
     }
 
@@ -610,11 +669,11 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         FolderGlyph.Visibility = first.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var entry in first)
         {
-            var image = new Image { Source = entry.Icon, Stretch = Stretch.Uniform, Margin = new Thickness(3) };
+            var image = new Image { Source = entry.Icon, Stretch = Stretch.Uniform, Margin = new Thickness(4) };
             RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
             var cell = new Border
             {
-                CornerRadius = new CornerRadius(8),
+                CornerRadius = new CornerRadius(10),
                 Background = HoverBrush,
                 Margin = new Thickness(3),
                 Child = image,
@@ -637,30 +696,97 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         return null;
     }
 
+    private bool _dragCaptureTaken;
+
     private void ItemList_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ClickCount >= 2 && ItemAt(e.OriginalSource as DependencyObject) is { } entry)
         {
             e.Handled = true;
             OpenItem(entry);
+            return;
+        }
+        if (ItemAt(e.OriginalSource as DependencyObject) is { } pressed && e.ClickCount < 2)
+        {
+            // 在条目上按下：选择交给 ListBox 自己处理（保持 Ctrl/Shift 语义），
+            // 但记住按下的条目和位置（拖出阈值从这里算起），并把鼠标捕获抢到 ItemList 上——
+            // 否则拖动路径经过的其它条目会收到 MouseEnter 并把选择改成自己（NavigateToItem），
+            // Selector 的自动滚动也会沿路导航。用 Send 优先级：必须在下一次鼠标移动之前生效。
+            _pressedItem = pressed;
+            _dragOutOrigin = e.GetPosition(this);
+            Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(TakeDragCapture));
+            return;
+        }
+        // 点在空白处 → 开始框选（点在滚动条上则交给 ListBox 自己处理）
+        if (TryBeginBand(e))
+        {
+            e.Handled = true;
         }
     }
 
-    private void ItemList_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e) => _dragOutItem = null;
+    /// 拖出手势开始时把捕获拿到 ItemList 上；松开或手势取消时归还。
+    private void TakeDragCapture()
+    {
+        if (_closed || _bandActive || Mouse.LeftButton != MouseButtonState.Pressed)
+        {
+            return;
+        }
+        // Selector 按下时把捕获拿到了条目上；CaptureMouse 在别人持有捕获时会失败，
+        // 所以先释放对方再捕获到 ItemList
+        (Mouse.Captured as UIElement)?.ReleaseMouseCapture();
+        _dragCaptureTaken = ItemList.CaptureMouse();
+    }
+
+    private void ReleaseDragCapture()
+    {
+        if (_dragCaptureTaken)
+        {
+            _dragCaptureTaken = false;
+            if (ItemList.IsMouseCaptured)
+            {
+                ItemList.ReleaseMouseCapture();
+            }
+        }
+    }
+
+    private void ItemList_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        _pressedItem = null;
+        FinishBand(e);
+        ReleaseDragCapture();
+        RunPendingRefresh();
+    }
+
+    /// 框选期间鼠标捕获被系统抢走（例如弹出了其它窗口）→ 结束框选。
+    private void ItemList_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        EndBand(releaseCapture: false);
+        RunPendingRefresh();
+    }
 
     private void ItemList_PreviewMouseMove(object sender, MouseEventArgs e)
     {
         if (e.LeftButton != MouseButtonState.Pressed)
         {
-            _dragOutItem = null;
+            _pressedItem = null;
+            EndBand(releaseCapture: true);
+            ReleaseDragCapture();
+            RunPendingRefresh();
             return;
         }
-        if (_dragOutItem == null)
+        if (_bandActive)
         {
-            _dragOutItem = ItemAt(e.OriginalSource as DependencyObject);
-            _dragOutOrigin = e.GetPosition(this);
+            // 框选进行中：更新选框，绝不触发拖出
+            UpdateBand(e);
+            e.Handled = true;
             return;
         }
+        if (_pressedItem == null)
+        {
+            return;
+        }
+        // 拖出手势进行中：标记已处理，阻止 Selector 的拖动选择和自动滚动沿路改选条目
+        e.Handled = true;
         var p = e.GetPosition(this);
         if (Math.Abs(p.X - _dragOutOrigin.X) < SystemParameters.MinimumHorizontalDragDistance
             && Math.Abs(p.Y - _dragOutOrigin.Y) < SystemParameters.MinimumVerticalDragDistance)
@@ -668,39 +794,85 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             return;
         }
 
-        var entry = _dragOutItem;
-        _dragOutItem = null;
-        if (entry == null)
+        var entry = _pressedItem;
+        _pressedItem = null;
+        // 拖出的是当前选中的全部条目；一条都没选中就只拖按下处那一条
+        var dragged = DragOutEntries(entry);
+        var paths = dragged.Select(i => i.FullPath).ToArray();
+        // DoDragDrop 进入模态循环，修饰键用 GetAsyncKeyState 读：开始时一次，返回后一次（光标还在落点上）
+        var ctrlAtStart = IsKeyDown(Native.VK_CONTROL);
+        var shiftAtStart = IsKeyDown(Native.VK_SHIFT);
+
+        // 拖出方式为“创建快捷方式”且开始时没按修饰键 → 只放开 Link：
+        // 资源管理器对来自其它程序的文件默认只做复制，只有 Copy/Move 都不允许时才会创建快捷方式
+        var allowed = DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link;
+        if (DragOutAction == DropAction.Link && !ctrlAtStart && !shiftAtStart)
         {
-            return;
+            allowed = DragDropEffects.Link;
         }
-        ItemList.SelectedItem = entry;
+
+        // OLE 拖放要自己接管鼠标捕获：我们的捕获不归还，DoDragDrop 会立刻中止
+        ReleaseDragCapture();
         _draggingOut = true;
         DragDropEffects effect;
         try
         {
-            effect = DragDrop.DoDragDrop(ItemList, new DataObject(DataFormats.FileDrop, new[] { entry.FullPath }),
-                DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
+            effect = DragDrop.DoDragDrop(ItemList, new DataObject(DataFormats.FileDrop, paths), allowed);
         }
         finally
         {
             _draggingOut = false;
         }
+        ReleaseDragCapture();
 
         // 资源管理器这类外部目标对来自其它程序的文件只负责“复制”，移动时要由数据源删除原文件。
         // 目标自己已经删掉原文件时（例如另一个面板、回收站）这里什么都不用做。
         // 为防个别目标随意返回 Move，原文件进回收站而不是直接删除。
-        if ((effect & DragDropEffects.Move) != 0 && File.Exists(entry.FullPath))
+        var ctrlAfter = IsKeyDown(Native.VK_CONTROL);
+        var shiftAfter = IsKeyDown(Native.VK_SHIFT);
+        var completeToMove = (effect & DragDropEffects.Move) != 0
+                             || ((effect & DragDropEffects.Copy) != 0
+                                 && DragOutAction == DropAction.Move
+                                 && !ctrlAfter && !shiftAfter
+                                 && DroppedOnShellFileView());
+        if (completeToMove)
         {
-            try
+            var leftovers = dragged.Where(i => File.Exists(i.FullPath)).Select(i => i.FullPath).ToArray();
+            if (leftovers.Length > 0)
             {
-                FileOperations.DeleteToRecycleBin(_hwnd, new[] { entry.FullPath });
-            }
-            catch (Exception ex)
-            {
-                Log.Error("移动后清理原文件失败: " + entry.FullPath, ex);
+                try
+                {
+                    FileOperations.DeleteToRecycleBin(_hwnd, leftovers);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("移动后清理原文件失败", ex);
+                }
             }
         }
+        RunPendingRefresh();
+    }
+
+    private static bool IsKeyDown(int vk) => (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
+
+    /// 光标处是否是资源管理器或桌面的文件视图（沿父窗口找 SHELLDLL_DefView；拖回自己面板上的不算）。
+    private static bool DroppedOnShellFileView()
+    {
+        if (!Native.GetCursorPos(out var pt))
+        {
+            return false;
+        }
+        var window = Native.WindowFromPoint(pt);
+        while (window != IntPtr.Zero)
+        {
+            if (Native.GetClassNameOf(window) == "SHELLDLL_DefView")
+            {
+                Native.GetWindowThreadProcessId(window, out var pid);
+                return pid != (uint)Environment.ProcessId;
+            }
+            window = Native.GetParent(window);
+        }
+        return false;
     }
 
     private void ItemList_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
@@ -709,7 +881,11 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         {
             return;
         }
-        ItemList.SelectedItem = entry;
+        // 右击的是未选中项 → 只选它；是已选中项 → 保持多选
+        if (!ItemList.SelectedItems.Contains(entry))
+        {
+            ItemList.SelectedItem = entry;
+        }
         e.Handled = true;
         OpenMenu(BuildItemMenu(entry), ItemList);
     }
@@ -773,19 +949,6 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         }
     }
 
-    private void DeleteItem(ItemEntry entry)
-    {
-        try
-        {
-            FileOperations.DeleteToRecycleBin(_hwnd, new[] { entry.FullPath });
-        }
-        catch (Exception ex)
-        {
-            Log.Error("删除失败: " + entry.FullPath, ex);
-            MessageBox.Show("删除失败：" + ex.Message, "桌面抽屉", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-    }
-
     private static bool ValidateName(string name)
     {
         if (string.IsNullOrWhiteSpace(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
@@ -831,6 +994,13 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         _cfg.IconSize = pixels;
         ApplyConfig();
         ApplyBounds();
+        App.Host.Save();
+    }
+
+    private void SetOpacity(double opacity)
+    {
+        _cfg.Opacity = Math.Clamp(opacity, 0.3, 1.0);
+        ApplyConfig();
         App.Host.Save();
     }
 
@@ -946,6 +1116,15 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         return item;
     }
 
+    private static string ActionName(DropAction action) => action switch
+    {
+        DropAction.Move => "移动",
+        DropAction.Copy => "复制",
+        DropAction.Link => "创建快捷方式",
+        DropAction.Ask => "每次询问",
+        _ => action.ToString(),
+    };
+
     private ContextMenu BuildFolderMenu()
     {
         var menu = new ContextMenu();
@@ -970,6 +1149,45 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         }
         menu.Items.Add(size);
 
+        // 拖放方式：null = 跟随全局默认；本文件夹的设置优先于设置里的默认值
+        var drop = new MenuItem { Header = "拖放方式" };
+        void AddDropItem(string label, bool isDropIn, DropAction? value)
+        {
+            var current = isDropIn ? _cfg.DropInAction : _cfg.DragOutAction;
+            drop.Items.Add(CheckMi(label, current == value, () =>
+            {
+                if (isDropIn)
+                {
+                    _cfg.DropInAction = value;
+                }
+                else
+                {
+                    _cfg.DragOutAction = value;
+                }
+                App.Host.Save();
+                App.Host.RefreshSettingsList();
+            }));
+        }
+        AddDropItem($"拖入：跟随默认（当前为「{ActionName(App.Host.Settings.DefaultDropAction)}」）", true, null);
+        AddDropItem("拖入：移动", true, DropAction.Move);
+        AddDropItem("拖入：复制", true, DropAction.Copy);
+        AddDropItem("拖入：创建快捷方式", true, DropAction.Link);
+        AddDropItem("拖入：每次询问", true, DropAction.Ask);
+        drop.Items.Add(new Separator());
+        AddDropItem($"拖出：跟随默认（当前为「{ActionName(App.Host.Settings.DefaultDragOutAction)}」）", false, null);
+        AddDropItem("拖出：移动", false, DropAction.Move);
+        AddDropItem("拖出：复制", false, DropAction.Copy);
+        AddDropItem("拖出：创建快捷方式", false, DropAction.Link);
+        menu.Items.Add(drop);
+
+        var opacity = new MenuItem { Header = "背景透明度" };
+        foreach (var percent in new[] { 100, 85, 70, 55, 40 })
+        {
+            var value = percent / 100.0;
+            opacity.Items.Add(CheckMi($"{percent}%", Math.Abs(_cfg.Opacity - value) < 0.005, () => SetOpacity(value)));
+        }
+        menu.Items.Add(opacity);
+
         menu.Items.Add(new Separator());
         menu.Items.Add(Mi(_cfg.IsCollapsed ? "展开" : "折叠", () => SetCollapsed(!_cfg.IsCollapsed)));
         menu.Items.Add(new Separator());
@@ -980,23 +1198,73 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     private ContextMenu BuildItemMenu(ItemEntry entry)
     {
+        var selected = SelectedEntries();
+        var single = selected.Count == 1;
         var menu = new ContextMenu();
-        menu.Items.Add(Mi("打开", () => OpenItem(entry)));
-        if (!entry.IsUrl)
+        menu.Items.Add(Mi("打开", () => OpenItems(selected)));
+        if (single && !entry.IsUrl)
         {
             menu.Items.Add(Mi("打开文件所在位置", () => ShowInExplorer(entry)));
         }
         menu.Items.Add(new Separator());
-        menu.Items.Add(Mi("重命名…", () => RenameItem(entry), "F2"));
-        menu.Items.Add(Mi("删除", () => DeleteItem(entry), "Del"));
+        if (single)
+        {
+            menu.Items.Add(Mi("重命名…", () => RenameItem(entry), "F2"));
+        }
+        menu.Items.Add(Mi(selected.Count > 1 ? $"删除 {selected.Count} 项" : "删除", () => DeleteItems(selected), "Del"));
         menu.Items.Add(new Separator());
-        menu.Items.Add(Mi("属性", () => ShellService.ShowProperties(_hwnd, entry.FullPath)));
+        if (single)
+        {
+            menu.Items.Add(Mi("属性", () => ShellService.ShowProperties(_hwnd, entry.FullPath)));
+        }
         return menu;
     }
 
-    private void OpenMenu(ContextMenu menu, UIElement target)
+    /// 打开所有选中项；超过 10 个先确认一次，避免误触把一堆窗口弹出来。
+    private void OpenItems(IReadOnlyList<ItemEntry> items)
+    {
+        if (items.Count == 0)
+        {
+            return;
+        }
+        if (items.Count > 10)
+        {
+            var answer = MessageBox.Show($"要打开全部 {items.Count} 个选中项吗？", "桌面抽屉",
+                MessageBoxButton.OKCancel, MessageBoxImage.Question);
+            if (answer != MessageBoxResult.OK)
+            {
+                return;
+            }
+        }
+        foreach (var item in items)
+        {
+            OpenItem(item);
+        }
+    }
+
+    /// 所有选中项一起删除（一次 shell 操作传全部路径，可从回收站恢复）。
+    private void DeleteItems(IReadOnlyList<ItemEntry> items)
+    {
+        if (items.Count == 0)
+        {
+            return;
+        }
+        var paths = items.Select(i => i.FullPath).ToArray();
+        try
+        {
+            FileOperations.DeleteToRecycleBin(_hwnd, paths);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("删除失败", ex);
+            MessageBox.Show("删除失败：" + ex.Message, "桌面抽屉", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void OpenMenu(ContextMenu menu, UIElement target, PlacementMode placement = PlacementMode.MousePoint)
     {
         menu.PlacementTarget = target;
+        menu.Placement = placement;
         menu.Opened += (_, _) => _openMenus++;
         menu.Closed += (_, _) => _openMenus--;
         menu.IsOpen = true;
@@ -1017,23 +1285,29 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         {
             return;
         }
-        var selected = ItemList.SelectedItem as ItemEntry;
+        var selected = SelectedEntries();
+        // 多选时 F2 / 重命名只对唯一的选中项生效
+        ItemEntry? single = selected.Count == 1 ? selected[0] : null;
         switch (e.Key)
         {
-            case Key.F2 when selected != null:
-                RenameItem(selected);
+            case Key.F2 when single != null:
+                RenameItem(single);
                 e.Handled = true;
                 break;
             case Key.F2:
                 RenameFolder();
                 e.Handled = true;
                 break;
-            case Key.Delete when selected != null:
-                DeleteItem(selected);
+            case Key.Delete when selected.Count > 0:
+                DeleteItems(selected);
                 e.Handled = true;
                 break;
-            case Key.Enter when selected != null:
-                OpenItem(selected);
+            case Key.Enter when selected.Count > 0:
+                OpenItems(selected);
+                e.Handled = true;
+                break;
+            case Key.A when Keyboard.Modifiers == ModifierKeys.Control:
+                ItemList.SelectAll();
                 e.Handled = true;
                 break;
             case Key.V when Keyboard.Modifiers == ModifierKeys.Control:
@@ -1041,7 +1315,8 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
                 e.Handled = true;
                 break;
             case Key.Escape:
-                ItemList.SelectedItem = null;
+                EndBand(releaseCapture: true);
+                ItemList.SelectedItems.Clear();
                 break;
         }
     }
@@ -1074,7 +1349,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         return null;
     }
 
-    private static DropAction ResolveDropAction(DragEventArgs e)
+    private DropAction ResolveDropAction(DragEventArgs e)
     {
         var keys = e.KeyStates;
         const DragDropKeyStates ctrl = DragDropKeyStates.ControlKey;
@@ -1091,19 +1366,29 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         {
             return DropAction.Move;
         }
-        return App.Host.Settings.DefaultDropAction;
+        return DropInAction;
     }
 
-    /// 把期望的动作限制在数据源允许的效果范围内。
+    /// 把期望的动作限制在数据源允许的效果范围内：想要的效果被允许就用它（Ask 按 Copy 算），
+    /// 否则按 Copy → Move → Link 取第一个允许的；都不允许返回 None，
+    /// 这样数据源只允许某一种效果时目标会顺着它。
     private static DragDropEffects EffectFor(DragDropEffects allowed, DropAction action)
     {
         bool Has(DragDropEffects effect) => (allowed & effect) != 0;
-        return action switch
+        var want = action switch
         {
-            DropAction.Link when Has(DragDropEffects.Link) => DragDropEffects.Link,
-            DropAction.Move when Has(DragDropEffects.Move) => DragDropEffects.Move,
-            _ => Has(DragDropEffects.Copy) ? DragDropEffects.Copy : Has(DragDropEffects.Move) ? DragDropEffects.Move : DragDropEffects.None,
+            DropAction.Link => DragDropEffects.Link,
+            DropAction.Move => DragDropEffects.Move,
+            _ => DragDropEffects.Copy,
         };
+        if (Has(want))
+        {
+            return want;
+        }
+        return Has(DragDropEffects.Copy) ? DragDropEffects.Copy
+             : Has(DragDropEffects.Move) ? DragDropEffects.Move
+             : Has(DragDropEffects.Link) ? DragDropEffects.Link
+             : DragDropEffects.None;
     }
 
     private void UpdateDragFeedback(DragEventArgs e)
@@ -1114,6 +1399,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         {
             DropAction.Move => $"移动到「{_cfg.Name}」",
             DropAction.Copy => $"复制到「{_cfg.Name}」",
+            DropAction.Ask => "松开鼠标后选择操作",
             _ => $"在「{_cfg.Name}」中创建快捷方式",
         };
         DropHint.Visibility = Visibility.Visible;
@@ -1157,34 +1443,34 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         _oleDragOver = false;
         DropHint.Visibility = Visibility.Collapsed;
         e.Handled = true;
-        var dir = _cfg.Directory;
         try
         {
             var paths = GetDragPaths(e);
             if (paths is { Length: > 0 })
             {
                 var action = ResolveDropAction(e);
-                if (action == DropAction.Link)
+                // 把真实执行的动作报告给拖出方：它靠返回值判断要不要清理原件，
+                // 不设置的话会拿到整个 AllowedEffects，复制会被误判成移动
+                e.Effects = EffectFor(e.AllowedEffects, action);
+                if (action == DropAction.Ask)
                 {
-                    foreach (var path in paths)
-                    {
-                        ShellService.CreateShortcut(path, dir);
-                    }
+                    // OLE 拖放的 Drop 事件里不能弹菜单（鼠标还被拖着），延后到消息循环空闲时再问
+                    Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => ShowDropActionMenu(paths, null)));
+                    return;
                 }
-                else if (action == DropAction.Move)
-                {
-                    FileOperations.Move(_hwnd, paths, dir);
-                }
-                else
-                {
-                    FileOperations.Copy(_hwnd, paths, dir);
-                }
+                PerformDropAction(action, paths, null);
                 return;
             }
             var url = GetDragUrl(e);
             if (url != null)
             {
-                ShellService.CreateUrlShortcut(url, dir);
+                e.Effects = EffectFor(e.AllowedEffects, DropAction.Link);
+                if (DropInAction == DropAction.Ask)
+                {
+                    Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => ShowDropActionMenu(Array.Empty<string>(), url)));
+                    return;
+                }
+                ShellService.CreateUrlShortcut(url, _cfg.Directory);
             }
         }
         catch (Exception ex)
@@ -1192,6 +1478,65 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             Log.Error("处理拖放失败", ex);
             MessageBox.Show("操作没有完成：" + ex.Message, "桌面抽屉", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+    }
+
+    /// 真正执行拖入动作；菜单选择后和右键菜单请求（阶段 5）都会用到。
+    public void PerformDropAction(DropAction action, string[] paths, string? url)
+    {
+        var dir = _cfg.Directory;
+        try
+        {
+            if (!string.IsNullOrEmpty(url))
+            {
+                ShellService.CreateUrlShortcut(url, dir);
+                return;
+            }
+            if (paths.Length == 0)
+            {
+                return;
+            }
+            switch (action)
+            {
+                case DropAction.Link:
+                    foreach (var path in paths)
+                    {
+                        ShellService.CreateShortcut(path, dir);
+                    }
+                    break;
+                case DropAction.Move:
+                    FileOperations.Move(_hwnd, paths, dir);
+                    break;
+                default:
+                    FileOperations.Copy(_hwnd, paths, dir);
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("执行拖放动作失败", ex);
+            MessageBox.Show("操作没有完成：" + ex.Message, "桌面抽屉", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    /// “每次询问”的弹出菜单：让用户选择这次拖入做什么。右键菜单请求（阶段 5）也复用。
+    public void ShowDropActionMenu(string[] paths, string? url)
+    {
+        if (!Directory.Exists(_cfg.Directory))
+        {
+            return;
+        }
+        var menu = new ContextMenu { Placement = PlacementMode.MousePoint };
+        if (!string.IsNullOrEmpty(url))
+        {
+            menu.Items.Add(Mi($"在「{_cfg.Name}」中创建网页快捷方式", () => PerformDropAction(DropAction.Link, Array.Empty<string>(), url)));
+        }
+        else
+        {
+            menu.Items.Add(Mi($"移动到「{_cfg.Name}」", () => PerformDropAction(DropAction.Move, paths, null)));
+            menu.Items.Add(Mi($"复制到「{_cfg.Name}」", () => PerformDropAction(DropAction.Copy, paths, null)));
+            menu.Items.Add(Mi($"在「{_cfg.Name}」中创建快捷方式", () => PerformDropAction(DropAction.Link, paths, null)));
+        }
+        OpenMenu(menu, ItemList);
     }
 
     #endregion
@@ -1218,7 +1563,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         var passThrough = true;
         if (inside)
         {
-            if (_moving || _resizing || _oleDragOver || _draggingOut || _openMenus > 0)
+            if (_moving || _resizing || _oleDragOver || _draggingOut || _openMenus > 0 || _bandActive)
             {
                 passThrough = false;
             }
@@ -1230,7 +1575,9 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             else
             {
                 var dip = PointFromScreen(new Point(pt.X, pt.Y));
-                passThrough = !IsInteractiveAt(dip);
+                // 按住 Ctrl 时不穿透：这样穿透模式下也能按住 Ctrl 从空白处开始框选
+                var ctrlHeld = (Native.GetAsyncKeyState(Native.VK_CONTROL) & 0x8000) != 0;
+                passThrough = !IsInteractiveAt(dip) && !ctrlHeld;
             }
         }
         SetTransparent(passThrough);

@@ -141,6 +141,15 @@ public sealed class ConfigService
             {
                 folder.IconSize = Config.Settings.DefaultIconSize is 32 or 48 or 64 or 96 ? Config.Settings.DefaultIconSize : 48;
             }
+            // 拖出不支持“每次询问”：旧值一律回到跟随默认
+            if (folder.DragOutAction == DropAction.Ask)
+            {
+                folder.DragOutAction = null;
+            }
+        }
+        if (Config.Settings.DefaultDragOutAction == DropAction.Ask)
+        {
+            Config.Settings.DefaultDragOutAction = DropAction.Copy;
         }
     }
 

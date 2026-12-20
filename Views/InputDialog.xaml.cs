@@ -1,4 +1,5 @@
 using System.Windows;
+using DeskDrawer.Services;
 
 namespace DeskDrawer.Views;
 
@@ -7,6 +8,7 @@ public partial class InputDialog : Window
     public InputDialog()
     {
         InitializeComponent();
+        WindowTheme.ApplyTitleBar(this);
     }
 
     public string Value => TxtValue.Text.Trim();

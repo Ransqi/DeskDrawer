@@ -20,6 +20,7 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         // 居中到光标所在的显示器：用户从托盘或哪个屏幕唤出设置，窗口就出现在哪里
         DialogPlacement.CenterOn(this, DialogPlacement.CursorPoint());
+        WindowTheme.ApplyTitleBar(this);
         TxtConfigPath.Text = App.Host.Config.ConfigPath;
         LoadValues();
         RefreshList();
@@ -31,22 +32,31 @@ public partial class SettingsWindow : Window
     private void LoadValues()
     {
         ChkStartup.IsChecked = Settings.RunAtStartup;
-        TxtDefaultRoot.Text = Settings.DefaultRoot;
-        CmbDrop.ItemsSource = new[] { "移动", "复制", "创建快捷方式" };
+        CmbTheme.ItemsSource = new[] { "跟随系统", "浅色", "深色" };
+        CmbTheme.SelectedIndex = (int)Settings.Theme;
+        CmbDrop.ItemsSource = new[] { "移动", "复制", "创建快捷方式", "每次询问" };
         CmbDrop.SelectedIndex = (int)Settings.DefaultDropAction;
+        CmbDragOut.ItemsSource = new[] { "移动", "复制", "创建快捷方式" };
+        CmbDragOut.SelectedIndex = (int)Settings.DefaultDragOutAction;
+        TxtDefaultRoot.Text = Settings.DefaultRoot;
         CmbMode.ItemsSource = new[] { "悬浮遮挡", "鼠标穿透" };
         CmbMode.SelectedIndex = (int)Settings.DefaultDisplayMode;
         CmbIcon.ItemsSource = new[] { "小（32px）", "中（48px）", "大（64px）", "特大（96px）" };
         var iconIndex = Array.IndexOf(IconSizes, Settings.DefaultIconSize);
         CmbIcon.SelectedIndex = iconIndex < 0 ? 1 : iconIndex;
+        ChkContextMenu.IsChecked = Settings.AddToContextMenu;
         ChkHidden.IsChecked = Settings.ShowHiddenFiles;
     }
 
-    private void RefreshList()
+    /// 刷新文件夹列表（新建、移除或别处改了设置之后调用）。
+    public void RefreshList()
     {
         FolderList.ItemsSource = null;
         FolderList.ItemsSource = App.Host.Config.Config.Folders.ToList();
     }
+
+    /// 设置窗口开着时主题变了（用户切换，或系统切换），刷新列表展示的颜色之外的动态部分。
+    public void OnThemeChanged() => RefreshList();
 
     private void ChkStartup_Click(object sender, RoutedEventArgs e)
     {
@@ -57,6 +67,28 @@ public partial class SettingsWindow : Window
         var enabled = ChkStartup.IsChecked == true;
         AutoStartService.Set(enabled);
         Settings.RunAtStartup = enabled;
+        App.Host.Save();
+    }
+
+    private void CmbTheme_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || CmbTheme.SelectedIndex < 0)
+        {
+            return;
+        }
+        Settings.Theme = (AppTheme)CmbTheme.SelectedIndex;
+        ThemeService.Apply(Settings.Theme);
+        App.Host.Save();
+    }
+
+    private void ChkContextMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+        Settings.AddToContextMenu = ChkContextMenu.IsChecked == true;
+        App.Host.ApplyContextMenuSetting();
         App.Host.Save();
     }
 
@@ -98,6 +130,16 @@ public partial class SettingsWindow : Window
             return;
         }
         Settings.DefaultDropAction = (DropAction)CmbDrop.SelectedIndex;
+        App.Host.Save();
+    }
+
+    private void CmbDragOut_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || CmbDragOut.SelectedIndex < 0)
+        {
+            return;
+        }
+        Settings.DefaultDragOutAction = (DropAction)CmbDragOut.SelectedIndex;
         App.Host.Save();
     }
 

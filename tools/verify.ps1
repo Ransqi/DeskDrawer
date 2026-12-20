@@ -10,7 +10,7 @@
 # 每段操作结束后把光标放回原处。
 param(
     [string]$Exe = (Join-Path $PSScriptRoot '..\bin\Debug\net10.0-windows\DeskDrawer.exe'),
-    [string]$Tests = 'zorder,hit,watch,launch,launchfile,delete,collapse,missing,rename,menu,move,resize,settings,manage,autostart',
+    [string]$Tests = 'zorder,hit,watch,launch,launchfile,delete,collapse,missing,rename,menu,move,resize,multiselect,dragout,dragsettings,ctxmenu,theme,settings,manage,autostart',
     [switch]$KeepRunning
 )
 
@@ -22,6 +22,26 @@ $Out = Join-Path $PSScriptRoot 'out'
 $DataRoot = Join-Path $Out 'data'
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
+
+# 用户自己的旧版实例可能正在运行（进程名 DesktopFolders 或 DeskDrawer）：测试只新增一个进程，绝不碰它。
+# 启动项的两个值名都可能属于用户：测试开始前先备份，结束后恢复原样。
+$script:ForeignIds = @()
+$script:RunBackup = @{}
+function Get-AppProcesses { return @(Get-Process DeskDrawer, DesktopFolders -ErrorAction SilentlyContinue) }
+function Backup-RunValues {
+    $script:RunBackup = @{}
+    foreach ($name in 'DeskDrawer', 'DesktopFolders') {
+        $script:RunBackup[$name] = (Get-ItemProperty $RunKey -ErrorAction SilentlyContinue).$name
+    }
+}
+function Restore-RunValues {
+    foreach ($name in 'DeskDrawer', 'DesktopFolders') {
+        $orig = $script:RunBackup[$name]
+        Remove-ItemProperty -Path $RunKey -Name $name -ErrorAction SilentlyContinue
+        if ($orig) { New-ItemProperty -Path $RunKey -Name $name -Value $orig -PropertyType String -ErrorAction SilentlyContinue | Out-Null }
+    }
+}
+Backup-RunValues
 
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName UIAutomationClient
@@ -64,7 +84,26 @@ public static class W {
     [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUTK[] inputs, int size);
 
     public const uint MouseMove = 0x0001, MouseLeftDown = 0x0002, MouseLeftUp = 0x0004, MouseRightDown = 0x0008, MouseRightUp = 0x0010;
-    public const ushort VkF2 = 0x71, VkEnter = 0x0D, VkEscape = 0x1B, VkDelete = 0x2E;
+    public const ushort VkF2 = 0x71, VkEnter = 0x0D, VkEscape = 0x1B, VkDelete = 0x2E, VkA = 0x41, VkControl = 0x11;
+
+    // 只按下 / 只抬起一个键（用来按住 Ctrl 之类的修饰键）
+    public static uint SendKeyDown(ushort vk) {
+        var d = new INPUTK(); d.type = 1; d.wVk = vk;
+        return SendInput(1, new INPUTK[] { d }, Marshal.SizeOf(typeof(INPUTK)));
+    }
+    public static uint SendKeyUp(ushort vk) {
+        var u = new INPUTK(); u.type = 1; u.wVk = vk; u.dwFlags = 2;
+        return SendInput(1, new INPUTK[] { u }, Marshal.SizeOf(typeof(INPUTK)));
+    }
+
+    // 组合键：按住 Ctrl 再按一次 vk（Ctrl+A 之类）
+    public static uint SendChord(ushort vk) {
+        var ctlDown = new INPUTK(); ctlDown.type = 1; ctlDown.wVk = VkControl;
+        var keyDown = new INPUTK(); keyDown.type = 1; keyDown.wVk = vk;
+        var keyUp = new INPUTK(); keyUp.type = 1; keyUp.wVk = vk; keyUp.dwFlags = 2;
+        var ctlUp = new INPUTK(); ctlUp.type = 1; ctlUp.wVk = VkControl; ctlUp.dwFlags = 2;
+        return SendInput(4, new INPUTK[] { ctlDown, keyDown, keyUp, ctlUp }, Marshal.SizeOf(typeof(INPUTK)));
+    }
 
     public static string ClassOf(IntPtr h) { var sb = new StringBuilder(256); GetClassName(h, sb, 256); return sb.ToString(); }
     public static string TitleOf(IntPtr h) { var sb = new StringBuilder(256); GetWindowText(h, sb, 256); return sb.ToString(); }
@@ -72,6 +111,11 @@ public static class W {
     public static List<IntPtr> WindowsOf(uint pid) {
         var list = new List<IntPtr>();
         EnumWindows(delegate(IntPtr h, IntPtr l) { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) list.Add(h); return true; }, IntPtr.Zero);
+        return list;
+    }
+    public static List<IntPtr> AllWindows() {
+        var list = new List<IntPtr>();
+        EnumWindows(delegate(IntPtr h, IntPtr l) { if (IsWindowVisible(h)) list.Add(h); return true; }, IntPtr.Zero);
         return list;
     }
     public static IntPtr FindByTitle(uint pid, string title) { foreach (var h in WindowsOf(pid)) if (TitleOf(h) == title) return h; return IntPtr.Zero; }
@@ -154,6 +198,15 @@ function Item-Names([IntPtr]$h) {
     $names = @(); foreach ($e in (Find-Elements $h ([System.Windows.Automation.ControlType]::ListItem))) { $names += $e.Current.Name }
     return ,$names
 }
+# 按 AutomationId（WPF 里等于 x:Name）和控件类型找元素
+function Find-ById([IntPtr]$root, [System.Windows.Automation.ControlType]$type, [string]$id) {
+    $el = [System.Windows.Automation.AutomationElement]::FromHandle($root)
+    if (-not $el) { return $null }
+    $cond1 = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $type)
+    $cond2 = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
+    $cond = New-Object System.Windows.Automation.AndCondition($cond1, $cond2)
+    return $el.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+}
 # 截图只取窗口自身的内容（PrintWindow + PW_RENDERFULLCONTENT）：不受其它窗口遮挡影响，也不会拍到桌面上的其它东西
 function Save-Shot([IntPtr]$h, [string]$name) {
     $r = Rect-Of $h
@@ -188,7 +241,7 @@ function Aim([IntPtr]$panel, [int]$x, [int]$y) {
     }
     $under = [W]::WindowFromPoint((Pt $x $y))
     if ($under -ne $panel) {
-        Info "SKIP  面板被其它窗口遮挡（命中 class=$([W]::ClassOf($under))）"
+        Info "SKIP  面板被其它窗口遮挡（命中 class=$([W]::ClassOf($under)) title='$([W]::TitleOf($under))'）"
         return $false
     }
     $script:Skipped = $false
@@ -220,7 +273,56 @@ function Send-KeyTo([IntPtr]$window, [int]$vk) {
     [void][W]::SendKey($vk)
     return $true
 }
+# 只有指定窗口是前台窗口时才发组合键（Ctrl+vk）
+function Send-ChordTo([IntPtr]$window, [int]$vk) {
+    if ([W]::GetForegroundWindow() -ne $window) {
+        $script:Skipped = $true
+        Info 'SKIP  目标窗口不是前台窗口，不发按键'
+        return $false
+    }
+    [void][W]::SendChord($vk)
+    return $true
+}
 function Window-ByTitle([string]$title) { return [W]::FindByTitle([uint32]$script:Proc.Id, $title) }
+# 把面板挪到一个当前不被任何可见窗口挡住的位置，避开用户正在用的窗口和其它测试面板。
+# ProbeDipX/ProbeDipY：面板内额外的采样点（DIP），默认是标题栏中段；采样点下方必须是桌面才落子。
+# 只挪测试实例自己的窗口；找不到空闲位置就保持原位（后续由 Aim/SKIP 保护）
+function Move-PanelToFreeSpot([IntPtr]$panel, [int]$ProbeDipX = 150, [int]$ProbeDipY = 28) {
+    $vx = [W]::GetSystemMetrics(76); $vy = [W]::GetSystemMetrics(77)
+    $vw = [W]::GetSystemMetrics(78); $vh = [W]::GetSystemMetrics(79)
+    $r = Rect-Of $panel; $s = Scale-Of $panel
+    # 障碍物 = 除桌面宿主和面板自身之外的所有可见顶层窗口（含我们自己的其它面板）
+    $obstacles = @()
+    foreach ($h in [W]::AllWindows()) {
+        if ($h -eq $panel) { continue }
+        if ([W]::ClassOf($h) -in @('Progman', 'WorkerW')) { continue }
+        $obstacles += (Rect-Of $h)
+    }
+    $wd = [int]($r.Width / $s); $ht = [int]($r.Height / $s)
+    $samples = @(@(150, 28), @(($wd - 60), 28), @([int]($wd / 2), [int]($ht / 2)), @(($wd - 30), ($ht - 20)), @($ProbeDipX, $ProbeDipY))
+    for ($y = $vy + 40; $y -lt $vy + $vh - $r.Height - 40; $y += 60) {
+        for ($x = $vx + 40; $x -lt $vx + $vw - $r.Width - 40; $x += 80) {
+            # 候选矩形不能和任何障碍物相交
+            $cr = @{ L = $x; T = $y; R = $x + $r.Width; B = $y + $r.Height }
+            $clear = $true
+            foreach ($o in $obstacles) {
+                if (-not ($cr.L -gt $o.Right -or $cr.R -lt $o.Left -or $cr.T -gt $o.Bottom -or $cr.B -lt $o.Top)) { $clear = $false; break }
+            }
+            if (-not $clear) { continue }
+            # 采样点下方都得是桌面
+            foreach ($p in $samples) {
+                $hit = [W]::WindowFromPoint((Pt ($x + [int]($p[0] * $s)) ($y + [int]($p[1] * $s))))
+                if ([W]::ClassOf($hit) -notin @('Progman', 'WorkerW', 'SysListView32', 'SHELLDLL_DefView')) { $clear = $false; break }
+            }
+            if ($clear) {
+                [void][W]::SetWindowPos($panel, [IntPtr]::Zero, $x, $y, 0, 0, 0x0001 -bor 0x0004 -bor 0x0010)
+                Start-Sleep -Milliseconds 500
+                return $true
+            }
+        }
+    }
+    return $false
+}
 # 等待应用新出现的一个可见顶层窗口（例如菜单弹窗），返回它的句柄
 function Wait-Popup([IntPtr[]]$before, [int]$ms = 4000) {
     $deadline = (Get-Date).AddMilliseconds($ms)
@@ -261,7 +363,7 @@ function Wait-AsyncInvoke {
 function Open-TitleMenu([IntPtr]$panel) {
     $before = Top-Windows
     $s = Scale-Of $panel; $r = Rect-Of $panel
-    $x = $r.Left + [int](150 * $s); $y = $r.Top + [int](16 * $s)
+    $x = $r.Left + [int](150 * $s); $y = $r.Top + [int](28 * $s)
     Invoke-WithMouse {
         if (-not (Aim $panel $x $y)) { return }
         [void][W]::SendMouse($x, $y, [W]::MouseRightDown); Start-Sleep -Milliseconds 30
@@ -294,10 +396,13 @@ function Wait-Window([string]$title, [int]$ms = 5000) {
     } while ((Get-Date) -lt $deadline)
     return [IntPtr]::Zero
 }
-# 返回面板组最底层那个窗口下方的窗口（应当是桌面宿主）
+# 返回面板组最底层那个窗口下方的窗口（应当是桌面宿主）。
+# 用户旧实例的面板也贴在桌面宿主上方，向下走时按进程名跳过所有应用进程的窗口（不只测试进程的 pid）
 function Below-Group([IntPtr]$panel) {
+    $app = @{}
+    foreach ($p in (Get-AppProcesses)) { $app[[uint32]$p.Id] = $true }
     $w = $panel
-    while ($w -ne [IntPtr]::Zero -and [W]::PidOf($w) -eq [uint32]$script:Proc.Id) { $w = [W]::Below($w) }
+    while ($w -ne [IntPtr]::Zero -and $app.ContainsKey([W]::PidOf($w))) { $w = [W]::Below($w) }
     return $w
 }
 
@@ -316,7 +421,7 @@ function New-TestData {
     $lnk = $shell.CreateShortcut((Join-Path $dirA '计算器.lnk')); $lnk.TargetPath = "$env:SystemRoot\System32\calc.exe"; $lnk.Save()
     $config = [ordered]@{
         version = 1
-        settings = [ordered]@{ runAtStartup = $false; defaultRoot = $DataRoot; defaultDropAction = 'Move'; defaultDisplayMode = 'Normal'; defaultIconSize = 48; showHiddenFiles = $false; panelsVisible = $true; firstRunDone = $true }
+        settings = [ordered]@{ runAtStartup = $false; defaultRoot = $DataRoot; defaultDropAction = 'Move'; defaultDragOutAction = 'Copy'; defaultDisplayMode = 'Normal'; defaultIconSize = 48; showHiddenFiles = $false; panelsVisible = $true; theme = 'System'; addToContextMenu = $true; firstRunDone = $true }
         folders = @(
             [ordered]@{ id = 'a'; name = '测试A'; directory = $dirA; x = 60; y = 60; width = 420; height = 300; isCollapsed = $false; mode = 'Normal'; iconSize = 48; opacity = 0.85 },
             [ordered]@{ id = 'b'; name = '测试B'; directory = $dirB; x = 520; y = 60; width = 420; height = 300; isCollapsed = $false; mode = 'ClickThrough'; iconSize = 48; opacity = 0.85 },
@@ -327,8 +432,9 @@ function New-TestData {
 }
 
 function Start-App {
-    $running = @(Get-Process DeskDrawer -ErrorAction SilentlyContinue)
-    if ($running.Count -gt 0) { throw "已有 DeskDrawer 实例在运行（pid $($running.Id -join ',')），请先退出它再运行测试。" }
+    # 记录已经在运行的应用进程（用户旧实例）：它们不属于测试，测试结束后也不去动它们
+    $script:ForeignIds = @(Get-AppProcesses | Where-Object { -not $script:Proc -or $_.Id -ne $script:Proc.Id } | Select-Object -ExpandProperty Id)
+    if ($script:ForeignIds.Count -gt 0) { Info "检测到已在运行的应用进程（外来实例）：$($script:ForeignIds -join ',')" }
     $p = Start-Process -FilePath $Exe -ArgumentList "--data-dir `"$DataRoot`"" -PassThru
     $deadline = (Get-Date).AddSeconds(20)
     do {
@@ -409,21 +515,25 @@ function Test-ZOrder {
 # ---------------------------------------------------------------- 测试：鼠标穿透
 function Test-Hit {
     $a = Panel '测试A'; $b = Panel '测试B'
+    # 穿透测试的判定点是右下角的空白处，探测点也用那里，保证挪完之后那里露出的是桌面
+    $rb0 = Rect-Of $b; $s0 = Scale-Of $b
+    Move-PanelToFreeSpot $b ([int](($rb0.Width / $s0) - 30)) ([int](($rb0.Height / $s0) - 30)) | Out-Null
     $rb = Rect-Of $b
     $s = Scale-Of $b
     Check (-not [W]::IsTransparent($a)) '遮挡模式的面板不透明（拦截鼠标）'
 
-    # 会短暂移动鼠标：空白点（右下角）、第一个图标的中心、标题栏
-    $blank = Pt ($rb.Right - [int](30 * $s)) ($rb.Bottom - [int](30 * $s))
-    $icon = Pt ($rb.Left + [int](45 * $s)) ($rb.Top + [int](76 * $s))
-    $title = Pt ($rb.Left + [int](60 * $s)) ($rb.Top + [int](16 * $s))
+    # 会短暂移动鼠标：空白点（右下角）、第一个图标的中心、标题栏。
+    # 窗口四周有 10px（DIP）阴影边距，原来的点整体向内挪 10
+    $blank = Pt ($rb.Right - [int](20 * $s)) ($rb.Bottom - [int](20 * $s))
+    $icon = Pt ($rb.Left + [int](55 * $s)) ($rb.Top + [int](82 * $s))
+    $title = Pt ($rb.Left + [int](70 * $s)) ($rb.Top + [int](26 * $s))
     Invoke-WithMouse {
         [void][W]::SendMouse($blank.X, $blank.Y, 0); Start-Sleep -Milliseconds 350
         $hitBlank = [W]::WindowFromPoint($blank)
         # 这个测试要求面板下方露出来的是桌面；被别的窗口挡住就跳过
         if ([W]::ClassOf($hitBlank) -notin @('SysListView32', 'SHELLDLL_DefView', 'Progman', 'WorkerW')) {
             $script:Skipped = $true
-            Info "SKIP  面板下方不是桌面而是 class=$([W]::ClassOf($hitBlank))（被其它窗口挡住），跳过穿透测试"
+            Info "SKIP  面板下方不是桌面而是 class=$([W]::ClassOf($hitBlank)) title='$([W]::TitleOf($hitBlank))'（被其它窗口挡住），跳过穿透测试"
             return
         }
         Check ([W]::IsTransparent($b)) '穿透模式：光标在空白处时面板对鼠标透明'
@@ -468,6 +578,7 @@ function Test-Watch {
 # ---------------------------------------------------------------- 测试：双击启动快捷方式
 function Test-Launch {
     $c = Panel '启动测试'
+    Move-PanelToFreeSpot $c | Out-Null
     $names = Item-Names $c
     Check ($names.Count -eq 1 -and $names[0] -eq '记事本') '快捷方式在面板中显示（名称不带 .lnk）'
     $before = @(Get-Process notepad -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
@@ -500,6 +611,7 @@ function Test-LaunchFile {
         return
     }
     $a = Panel '测试A'
+    Move-PanelToFreeSpot $a | Out-Null
     $el = Find-ByPrefix $a ([System.Windows.Automation.ControlType]::ListItem) '改名后'
     if (-not $el) { $el = Find-ByPrefix $a ([System.Windows.Automation.ControlType]::ListItem) 'hello' }
     if (-not $el) { Check $false '找到 .txt 文件条目'; return }
@@ -528,6 +640,7 @@ function Test-LaunchFile {
 # ---------------------------------------------------------------- 测试：Delete 键删除
 function Test-Delete {
     $a = Panel '测试A'
+    Move-PanelToFreeSpot $a | Out-Null
     $target = Join-Path $DataRoot 'A\计算器.lnk'
     $el = Find-ByPrefix $a ([System.Windows.Automation.ControlType]::ListItem) '计算器'
     if (-not $el) { Check $false '找到“计算器”条目'; return }
@@ -549,8 +662,10 @@ function Test-Delete {
 
 # ---------------------------------------------------------------- 测试：折叠 / 展开
 function Test-Collapse {
-    $a = Panel '测试A'; $r0 = Rect-Of $a; $s = Scale-Of $a
-    $x = $r0.Left + [int](150 * $s); $y = $r0.Top + [int](16 * $s)
+    $a = Panel '测试A'
+    Move-PanelToFreeSpot $a | Out-Null
+    $r0 = Rect-Of $a; $s = Scale-Of $a
+    $x = $r0.Left + [int](150 * $s); $y = $r0.Top + [int](28 * $s)
     Invoke-WithMouse {
         if (-not (Aim $a $x $y)) { return }
         DoubleClick-At $x $y
@@ -559,9 +674,9 @@ function Test-Collapse {
     Start-Sleep -Milliseconds 700
     $r1 = Rect-Of $a
     Info ("折叠前 {0}x{1} -> 折叠后 {2}x{3}" -f $r0.Width, $r0.Height, $r1.Width, $r1.Height)
-    Check ($r1.Width -eq [int][Math]::Ceiling(104 * $s) -and $r1.Height -eq [int][Math]::Ceiling(126 * $s)) '双击标题栏折叠成安卓风格的小图标（104x126）'
+    Check ($r1.Width -eq [int][Math]::Ceiling(124 * $s) -and $r1.Height -eq [int][Math]::Ceiling(146 * $s)) '双击标题栏折叠成安卓风格的小图标（124x146）'
     Save-Shot $a 'collapse'
-    $x2 = $r1.Left + [int](52 * $s); $y2 = $r1.Top + [int](45 * $s)
+    $x2 = $r1.Left + [int](62 * $s); $y2 = $r1.Top + [int](55 * $s)
     Invoke-WithMouse {
         if (-not (Aim $a $x2 $y2)) { return }
         DoubleClick-At $x2 $y2
@@ -592,9 +707,11 @@ function Test-Missing {
 
 # ---------------------------------------------------------------- 测试：F2 重命名
 function Test-Rename {
-    $a = Panel '测试A'; $r0 = Rect-Of $a; $s = Scale-Of $a
+    $a = Panel '测试A'
+    Move-PanelToFreeSpot $a | Out-Null
+    $r0 = Rect-Of $a; $s = Scale-Of $a
     function Rename-Panel([IntPtr]$panel, [string]$newName) {
-        $x = $r0.Left + [int](150 * $s); $y = $r0.Top + [int](16 * $s)
+        $x = $r0.Left + [int](150 * $s); $y = $r0.Top + [int](28 * $s)
         Invoke-WithMouse {
             if (-not (Aim $panel $x $y)) { return }
             Click-At $x $y
@@ -612,22 +729,26 @@ function Test-Rename {
         return $dlg
     }
     $dlg = Rename-Panel $a '测试A改'
+    if ($script:Skipped) { Info 'SKIP  面板被遮挡，没发 F2'; return }
     Check ($dlg -ne [IntPtr]::Zero) '按 F2 弹出“重命名文件夹”对话框'
-    if ($dlg -eq [IntPtr]::Zero -or $script:Skipped) { return }
+    if ($dlg -eq [IntPtr]::Zero) { return }
     Save-Shot $dlg 'rename-dialog'
     Start-Sleep -Milliseconds 800
     Check ($null -ne (Window-ByTitle '测试A改')) '输入新名称并回车后面板改名'
     # 改回原名，方便其它测试
     $dlg2 = Rename-Panel $a '测试A'
+    if ($script:Skipped) { Info 'SKIP  第二次重命名被遮挡'; return }
     Start-Sleep -Milliseconds 800
     Check ($null -ne (Window-ByTitle '测试A')) '再次重命名生效'
 }
 
 # ---------------------------------------------------------------- 测试：拖动标题栏
 function Test-Move {
-    $a = Panel '测试A'; $r0 = Rect-Of $a; $s = Scale-Of $a
-    $sx = $r0.Left + [int](20 * $s); $sy = $r0.Top + [int](16 * $s)
-    $ex = $r0.Left + [int](62 * $s); $ey = $r0.Top + [int](20 * $s)
+    $a = Panel '测试A'
+    Move-PanelToFreeSpot $a | Out-Null
+    $r0 = Rect-Of $a; $s = Scale-Of $a
+    $sx = $r0.Left + [int](30 * $s); $sy = $r0.Top + [int](28 * $s)
+    $ex = $r0.Left + [int](72 * $s); $ey = $r0.Top + [int](32 * $s)
     Invoke-WithMouse {
         if (-not (Aim $a $sx $sy)) { return }
         Drag-Mouse $sx $sy $ex $ey
@@ -645,7 +766,9 @@ function Test-Move {
 
 # ---------------------------------------------------------------- 测试：缩放与重排
 function Test-Resize {
-    $a = Panel '测试A'; $s = Scale-Of $a
+    $a = Panel '测试A'
+    Move-PanelToFreeSpot $a | Out-Null
+    $s = Scale-Of $a
     # 先从外部缩小：只够 1 列
     $r0 = Rect-Of $a
     [void][W]::SetWindowPos($a, [IntPtr]::Zero, $r0.Left, $r0.Top, 200, 300, 0x0002 -bor 0x0004 -bor 0x0010)
@@ -656,8 +779,8 @@ function Test-Resize {
 
     # 用鼠标拖右下角手柄把面板拉大
     $r1 = Rect-Of $a
-    # 瞄准点离边缘 5px：既在 6px 宽的手柄里，又避开了 10px 圆角的透明区域
-    $sx = $r1.Right - 5; $sy = $r1.Bottom - 5; $ex = $r1.Right + 120; $ey = $r1.Bottom + 60
+    # 瞄准点在面板内侧 13 DIP：手柄带是 10~16 DIP（阴影边距 10 + 手柄 6），又避开了 14px 圆角的透明区域
+    $sx = $r1.Right - [int](13 * $s); $sy = $r1.Bottom - [int](13 * $s); $ex = $r1.Right + 120; $ey = $r1.Bottom + 60
     Invoke-WithMouse {
         if (-not (Aim $a $sx $sy)) { return }
         Drag-Mouse $sx $sy $ex $ey
@@ -670,9 +793,330 @@ function Test-Resize {
     # 格子宽度 = 图标尺寸 + 28（DIP），从配置里读当前图标尺寸
     $cfg = Get-Content (Join-Path $DataRoot 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     $tile = ((($cfg.folders | Where-Object { $_.id -eq 'a' }).iconSize) + 28)
-    $rem = (($r2.Width - 1) / $s - 16) % $tile
+    $rem = (($r2.Width - 1) / $s - 36) % $tile
     Check ($rem -lt 2.5 -or ($tile - $rem) -lt 2.5) "放大后的宽度对齐到整数个图标列（余量 $([Math]::Round($rem, 2))）"
     Save-Shot $a 'resize-large'
+}
+
+# ---------------------------------------------------------------- 测试：框选多选
+function Test-MultiSelect {
+    $a = Panel '测试A'; $b = Panel '测试B'
+    Move-PanelToFreeSpot $a | Out-Null
+
+    function Selected-Count([IntPtr]$panel) {
+        $list = Find-ById $panel ([System.Windows.Automation.ControlType]::List) 'ItemList'
+        if (-not $list) { return -1 }
+        try { return $list.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection().Count }
+        catch { return -1 }
+    }
+
+    # 在 A 里放 6 个文件，等面板刷新
+    for ($i = 1; $i -le 6; $i++) { Set-Content -Path (Join-Path $DataRoot "A\选择$i.txt") -Value 'x' }
+    Start-Sleep -Milliseconds 2000
+
+    $s = Scale-Of $a; $r = Rect-Of $a
+    $items = @(Find-Elements $a ([System.Windows.Automation.ControlType]::ListItem))
+    Check ($items.Count -ge 6) "面板 A 有 $($items.Count) 个条目（含新放的 6 个文件）"
+    if ($items.Count -lt 3) { return }
+
+    # 面板默认 420x300 物理像素，高分屏下显示区域只有一两行条目，没有底部空白；
+    # 按 DIP×缩放 把面板拉大（500x560 DIP），让视口底部留出空白区域给框选起点
+    [void][W]::SetWindowPos($a, [IntPtr]::Zero, $r.Left, $r.Top, [int](500 * $s), [int](560 * $s), 0x0004 -bor 0x0010)
+    Start-Sleep -Milliseconds 900
+    $r = Rect-Of $a
+    $items = @(Find-Elements $a ([System.Windows.Automation.ControlType]::ListItem))
+
+    # 1) 空白处按下 → 拖动框住条目 → 按住时截图 → 松开。
+    #    起点在视口底部空白，终点越过第一行条目上方，选框盖住整个条目区
+    $rects = @(); foreach ($it in $items[0..2]) { $rects += $it.Current.BoundingRectangle }
+    $minTop = ($rects | ForEach-Object { $_.Top } | Measure-Object -Minimum).Minimum
+    $maxX = ($rects | ForEach-Object { $_.Right } | Measure-Object -Maximum).Maximum
+    $sx = $r.Left + [int](30 * $s); $sy = $r.Bottom - [int](30 * $s)
+    $ex = [int]$maxX + 20; $ey = [int]$minTop - 20
+    Invoke-WithMouse {
+        if (-not (Aim $a $sx $sy)) { return }
+        [void][W]::SendMouse($sx, $sy, [W]::MouseLeftDown); Start-Sleep -Milliseconds 150
+        for ($i = 1; $i -le 8; $i++) {
+            [void][W]::SendMouse(($sx + [int](($ex - $sx) * $i / 8)), ($sy + [int](($ey - $sy) * $i / 8)), 0)
+            Start-Sleep -Milliseconds 40
+        }
+        Start-Sleep -Milliseconds 300
+        Save-Shot $a 'multiselect-band'
+        [void][W]::SendMouse($ex, $ey, [W]::MouseLeftUp)
+    }
+    if ($script:Skipped) { return }
+    Start-Sleep -Milliseconds 400
+    $count = Selected-Count $a
+    Check ($count -ge 3) "空白处拖动框选，选中 $count 个条目（≥3）"
+    Save-Shot $a 'multiselect-selected'
+
+    # 2) 点击标题栏让面板拿到焦点 → Ctrl+A 全选 → Delete 删除，三步紧凑连做，减少前台易主的机会
+    Invoke-WithMouse {
+        if (-not (Aim $a ($r.Left + [int](70 * $s)) ($r.Top + [int](26 * $s)))) { return }
+        Click-At ($r.Left + [int](70 * $s)) ($r.Top + [int](26 * $s))
+    }
+    if ($script:Skipped) { return }
+    Start-Sleep -Milliseconds 250
+    if (-not (Send-ChordTo $a ([W]::VkA))) { return }
+    Start-Sleep -Milliseconds 250
+    $count = Selected-Count $a
+    Check ($count -eq $items.Count) "Ctrl+A 全选：选中 $count / $($items.Count)"
+
+    # 3) Delete 全部删除（进回收站）
+    if (-not (Send-KeyTo $a ([W]::VkDelete))) { return }
+    $deadline = (Get-Date).AddSeconds(6)
+    do { Start-Sleep -Milliseconds 300 } while (@(Get-ChildItem (Join-Path $DataRoot 'A') -ErrorAction SilentlyContinue).Count -gt 0 -and (Get-Date) -lt $deadline)
+    $left = @(Get-ChildItem (Join-Path $DataRoot 'A') -ErrorAction SilentlyContinue)
+    Check ($left.Count -eq 0) "Delete 把选中的条目全部删除（目录剩余 $($left.Count) 个）"
+    # 把 hello.txt 造回来，后面的 ctxmenu 测试要用
+    Set-Content -Path (Join-Path $DataRoot 'A\hello.txt') -Value 'hello'
+
+    # 4) 穿透面板 B：按住 Ctrl 从空白处框选（Ctrl 按住时面板不穿透，所以能 Aim）。
+    #    B 挪到空闲位置要在 A 拉大之后做，否则 A 变大后会压到 B 下面
+    foreach ($n in '穿透1', '穿透2', '穿透3') { Set-Content -Path (Join-Path $DataRoot "B\$n.txt") -Value 'x' }
+    Start-Sleep -Milliseconds 1500
+    Move-PanelToFreeSpot $b | Out-Null
+    $rb0 = Rect-Of $b; $sb0 = Scale-Of $b
+    [void][W]::SetWindowPos($b, [IntPtr]::Zero, $rb0.Left, $rb0.Top, [int](500 * $sb0), [int](420 * $sb0), 0x0004 -bor 0x0010)
+    Start-Sleep -Milliseconds 900
+    $rb = Rect-Of $b; $sb = Scale-Of $b
+    $bsx = $rb.Left + [int](30 * $sb); $bsy = $rb.Bottom - [int](30 * $sb)
+    $bex = $rb.Left + [int](200 * $sb); $bey = $rb.Top + [int](140 * $sb)
+    Invoke-WithMouse {
+        # 先按下 Ctrl 并等穿透定时器把面板变成可接收，再瞄准
+        [void][W]::SendKeyDown([W]::VkControl); Start-Sleep -Milliseconds 400
+        if (-not (Aim $b $bsx $bsy)) { [void][W]::SendKeyUp([W]::VkControl); return }
+        [void][W]::SendMouse($bsx, $bsy, [W]::MouseLeftDown); Start-Sleep -Milliseconds 150
+        for ($i = 1; $i -le 8; $i++) {
+            [void][W]::SendMouse(($bsx + [int](($bex - $bsx) * $i / 8)), ($bsy + [int](($bey - $bsy) * $i / 8)), 0)
+            Start-Sleep -Milliseconds 40
+        }
+        Start-Sleep -Milliseconds 250
+        [void][W]::SendMouse($bex, $bey, [W]::MouseLeftUp)
+        Start-Sleep -Milliseconds 150
+        [void][W]::SendKeyUp([W]::VkControl)
+    }
+    if ($script:Skipped) { return }
+    Start-Sleep -Milliseconds 400
+    $afterBand = Selected-Count $b
+    Check ($afterBand -ge 1) "穿透面板按住 Ctrl 从空白处框选，选中 $afterBand 个条目"
+
+    # 不按 Ctrl 在空白处单击：点击穿到桌面，选择保持不变
+    Invoke-WithMouse {
+        [void][W]::SendMouse($bsx, $bsy, 0); Start-Sleep -Milliseconds 450
+        $hit = [W]::WindowFromPoint((Pt $bsx $bsy))
+        if ([W]::ClassOf($hit) -notin @('SysListView32', 'SHELLDLL_DefView', 'Progman', 'WorkerW')) {
+            $script:Skipped = $true
+            Info "SKIP  空白处没有恢复穿透（命中 class=$([W]::ClassOf($hit))）"
+            return
+        }
+        Click-At $bsx $bsy
+    }
+    if ($script:Skipped) { return }
+    Start-Sleep -Milliseconds 400
+    $count = Selected-Count $b
+    Check ($count -eq $afterBand) "空白处单击穿透到桌面，选择保持不变（仍 $count 个）"
+}
+
+# ---------------------------------------------------------------- 测试：拖出（面板 → 面板的真实 OLE 拖动）
+function Test-DragOut {
+    $a = Panel '测试A'; $b = Panel '测试B'
+    Move-PanelToFreeSpot $a | Out-Null
+    Move-PanelToFreeSpot $b | Out-Null
+    Set-Content -Path (Join-Path $DataRoot 'A\拖动1.txt') -Value 'd1'
+    Set-Content -Path (Join-Path $DataRoot 'A\拖动2.txt') -Value 'd2'
+    Start-Sleep -Milliseconds 1500
+    $cfgPath = Join-Path $DataRoot 'config.json'
+    function Folder-B {
+        return ((Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json).folders | Where-Object { $_.id -eq 'b' })
+    }
+    # 拖落点：B 的空白处。B 是穿透面板，空白处 WindowFromPoint 会跳过它，所以只校验光标到位
+    $rb = Rect-Of $b; $sb = Scale-Of $b
+    $ex = $rb.Left + [int](200 * $sb); $ey = $rb.Bottom - [int](40 * $sb)
+    function Drag-ToB([string]$name) {
+        $el = Find-ByPrefix $a ([System.Windows.Automation.ControlType]::ListItem) $name
+        if (-not $el) { Check $false "找到「$name」条目"; return $false }
+        $ra = $el.Current.BoundingRectangle
+        $sx = [int]($ra.Left + $ra.Width / 2); $sy = [int]($ra.Top + $ra.Height / 2)
+        Invoke-WithMouse {
+            if (-not (Aim $a $sx $sy)) { return }
+            [void][W]::SendMouse($ex, $ey, 0); Start-Sleep -Milliseconds 250
+            $now = New-Object W+POINT; [void][W]::GetCursorPos([ref]$now)
+            if ([Math]::Abs($now.X - $ex) -gt 3 -or [Math]::Abs($now.Y - $ey) -gt 3) {
+                $script:Skipped = $true
+                Info 'SKIP  光标没有落到目标位置'
+                return
+            }
+            [void][W]::SendMouse($sx, $sy, [W]::MouseLeftDown); Start-Sleep -Milliseconds 150
+            for ($i = 1; $i -le 10; $i++) {
+                [void][W]::SendMouse(($sx + [int](($ex - $sx) * $i / 10)), ($sy + [int](($ey - $sy) * $i / 10)), 0)
+                Start-Sleep -Milliseconds 60
+            }
+            Start-Sleep -Milliseconds 400
+            [void][W]::SendMouse($ex, $ey, [W]::MouseLeftUp)
+        }
+        if ($script:Skipped) { return $false }
+        Start-Sleep -Milliseconds 900
+        return $true
+    }
+
+    # 1) 拖“拖动1”到 B（B 的拖入方式是默认“移动”）：文件出现在 B、从 A 消失
+    if (-not (Drag-ToB '拖动1')) { return }
+    Check ((Test-Path (Join-Path $DataRoot 'B\拖动1.txt')) -and -not (Test-Path (Join-Path $DataRoot 'A\拖动1.txt'))) '拖到 B（默认移动）：文件出现在 B、从 A 消失'
+
+    # 2) B 的拖入方式改为“复制”，再拖“拖动2”：两边都有（目标面板的决定优先）
+    $menu = Open-TitleMenu $b
+    if ($menu -eq [IntPtr]::Zero) { return }
+    Check (Invoke-SubMenuItem $menu '拖放方式' '拖入：复制') '菜单：拖放方式 → 拖入：复制'
+    Start-Sleep -Milliseconds 900
+    Check ((Folder-B).dropInAction -eq 'Copy') '配置里 folders[b].dropInAction = Copy'
+    if (-not (Drag-ToB '拖动2')) { return }
+    Check ((Test-Path (Join-Path $DataRoot 'B\拖动2.txt')) -and (Test-Path (Join-Path $DataRoot 'A\拖动2.txt'))) '拖到 B（改复制）：两边都有文件'
+
+    # 3) 改回“跟随默认”，配置回到 null
+    $menu = Open-TitleMenu $b
+    if ($menu -eq [IntPtr]::Zero) { return }
+    Check (Invoke-SubMenuItem $menu '拖放方式' '拖入：跟随默认') '菜单：拖放方式 → 拖入：跟随默认'
+    Start-Sleep -Milliseconds 900
+    Check ($null -eq (Folder-B).dropInAction) '配置里 folders[b].dropInAction 回到 null'
+}
+
+# ---------------------------------------------------------------- 测试：拖放方式的设置入口
+function Test-DragSettings {
+    $a = Panel '测试A'
+    Move-PanelToFreeSpot $a | Out-Null
+    $cfgPath = Join-Path $DataRoot 'config.json'
+    function Folder-A {
+        return ((Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json).folders | Where-Object { $_.id -eq 'a' })
+    }
+
+    # 面板菜单：拖出：移动 → 跟随默认
+    $menu = Open-TitleMenu $a
+    if ($menu -eq [IntPtr]::Zero) { return }
+    Check (Invoke-SubMenuItem $menu '拖放方式' '拖出：移动') '菜单：拖放方式 → 拖出：移动'
+    Start-Sleep -Milliseconds 900
+    Check ((Folder-A).dragOutAction -eq 'Move') '配置里 folders[a].dragOutAction = Move'
+    $menu = Open-TitleMenu $a
+    if ($menu -eq [IntPtr]::Zero) { return }
+    Check (Invoke-SubMenuItem $menu '拖放方式' '拖出：跟随默认') '菜单：拖放方式 → 拖出：跟随默认'
+    Start-Sleep -Milliseconds 900
+    Check ($null -eq (Folder-A).dragOutAction) '配置里 folders[a].dragOutAction 回到 null'
+
+    # 设置窗口：拖出方式下拉 → 移动 → 复制
+    Start-Process -FilePath $Exe -ArgumentList "--data-dir `"$DataRoot`"" | Out-Null
+    $settings = Wait-Window '桌面抽屉 — 设置' 8000
+    Check ($settings -ne [IntPtr]::Zero) '打开设置窗口'
+    if ($settings -eq [IntPtr]::Zero) { return }
+    Start-Sleep -Milliseconds 800
+    $combo = Find-ById $settings ([System.Windows.Automation.ControlType]::ComboBox) 'CmbDragOut'
+    if (-not $combo) { Check $false '找到拖出方式下拉框'; [void][W]::PostMessage($settings, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); return }
+    function Select-Combo([string]$name) {
+        $combo.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+        Start-Sleep -Milliseconds 450
+        $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+        $item = $null
+        foreach ($e in $combo.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) {
+            if ($e.Current.Name -eq $name) { $item = $e; break }
+        }
+        if (-not $item) { Info "SKIP  下拉里没有「$name」"; return $false }
+        $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Start-Sleep -Milliseconds 600
+        return $true
+    }
+    if (Select-Combo '移动') {
+        Check ((Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json).settings.defaultDragOutAction -eq 'Move') '设置里拖出方式改移动：defaultDragOutAction = Move'
+    }
+    if (Select-Combo '复制') {
+        Check ((Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json).settings.defaultDragOutAction -eq 'Copy') '设置里拖出方式改回复制：defaultDragOutAction = Copy'
+    }
+    [void][W]::PostMessage($settings, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 600
+}
+
+# ---------------------------------------------------------------- 测试：右键菜单集成
+function Test-CtxMenu {
+    $filesKey = 'Software\Classes\AllFilesystemObjects\shell\DeskDrawer'
+    $bgKey = 'Software\Classes\Directory\Background\shell\DeskDrawer'
+    $cfgPath = Join-Path $DataRoot 'config.json'
+    function Reg-Exists([string]$p) { Test-Path ("HKCU:\" + $p) }
+    function Reg-Value([string]$p, [string]$name) {
+        $k = Get-Item ("HKCU:\" + $p) -ErrorAction SilentlyContinue
+        if ($k) { $k.GetValue($name) }
+    }
+    function Folder-By-Id([string]$id) {
+        return ((Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json).folders | Where-Object { $_.id -eq $id })
+    }
+    function Start-SideInstance([string[]]$reqArgs) {
+        & $Exe --data-dir "`"$DataRoot`"" @reqArgs | Out-Null
+    }
+
+    # 自己造测试文件（前面的 watch 测试可能已把 hello.txt 改名，不依赖别的测试留下的状态）
+    Set-Content -Path (Join-Path $DataRoot 'A\hello.txt') -Value 'hello'
+    Start-Sleep -Milliseconds 1500
+
+    # 1) 开关打开时两个根键与关键值都写入
+    Check ((Reg-Exists $filesKey) -and (Reg-Exists $bgKey)) '右键菜单的两个根键已写入 HKCU'
+    Check (((Reg-Value $filesKey 'SubCommands') -ne $null) -and ((Reg-Value $bgKey 'SubCommands') -ne $null)) 'SubCommands 级联标记存在'
+    $def = Reg-Value $filesKey ''
+    Check ($def -eq '桌面抽屉') "根键默认值为「桌面抽屉」（实际 $def）"
+    $cmd = Reg-Value ($filesKey + '\shell\to_a\command') ''
+    Check ($cmd -like '*--add-to "a" "%1"*') "to_a 的命令包含 --add-to `"a`" `"%1`"（$cmd）"
+    $openCmd = Reg-Value ($bgKey + '\shell\open_a\command') ''
+    Check ($openCmd -like '*--open "a"*') "open_a 的命令包含 --open `"a`"（$openCmd）"
+
+    # 2) --add-to b：第二个实例入队即退，主实例合并处理（b 的拖入方式默认是移动）
+    Start-SideInstance @('--add-to', 'b', (Join-Path $DataRoot 'A\hello.txt'))
+    Start-Sleep -Milliseconds 2500
+    Check ((Test-Path (Join-Path $DataRoot 'B\hello.txt')) -and -not (Test-Path (Join-Path $DataRoot 'A\hello.txt'))) '--add-to b：hello.txt 被移动到 B 目录'
+    $b = Panel '测试B'
+    Check ($null -ne (Find-ByPrefix $b ([System.Windows.Automation.ControlType]::ListItem) 'hello')) '面板 B 里出现该条目'
+
+    # 3) --add-folder D：出现标题为 D 的新面板，配置里多一项
+    New-Item -ItemType Directory -Force -Path (Join-Path $DataRoot 'D') | Out-Null
+    Start-SideInstance @('--add-folder', (Join-Path $DataRoot 'D'))
+    Start-Sleep -Milliseconds 2500
+    Check ((Window-ByTitle 'D') -ne [IntPtr]::Zero) '--add-folder：桌面上出现标题为 D 的新面板'
+    Check (@((Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json).folders | Where-Object { $_.name -eq 'D' }).Count -eq 1) '配置里多了文件夹 D'
+
+    # 4) --toggle-panels：全部隐藏 → 再来一次恢复
+    Start-SideInstance @('--toggle-panels')
+    Start-Sleep -Milliseconds 1200
+    $hiddenOk = $true
+    foreach ($name in '测试A', '测试B', '启动测试') {
+        $p = Panel $name
+        if ($p -ne [IntPtr]::Zero -and [W]::IsWindowVisible($p)) { $hiddenOk = $false }
+    }
+    Check $hiddenOk '--toggle-panels：全部面板隐藏'
+    Start-SideInstance @('--toggle-panels')
+    Start-Sleep -Milliseconds 1200
+    $shownOk = $true
+    foreach ($name in '测试A', '测试B', '启动测试') {
+        $p = Panel $name
+        if ($p -ne [IntPtr]::Zero -and -not [W]::IsWindowVisible($p)) { $shownOk = $false }
+    }
+    Check $shownOk '再次 toggle：面板恢复显示'
+
+    # 5) --new-folder：弹出新建对话框（PostMessage 关闭，避免真建目录）
+    Start-SideInstance @('--new-folder')
+    $dlg = Wait-Window '新建文件夹' 5000
+    Check ($dlg -ne [IntPtr]::Zero) '--new-folder 弹出新建文件夹对话框'
+    if ($dlg -ne [IntPtr]::Zero) { [void][W]::PostMessage($dlg, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
+    Start-Sleep -Milliseconds 700
+
+    # 6) --exit：测试实例自己退出
+    Start-SideInstance @('--exit')
+    Start-Sleep -Milliseconds 1500
+    $gone = $null -eq (Get-Process DeskDrawer -ErrorAction SilentlyContinue | Where-Object { $_.Id -eq $script:Proc.Id })
+    Check $gone '--exit 让测试实例退出'
+    if (-not $gone) { Stop-App }
+
+    # 7) 关掉开关后重启：两个根键被删除
+    $cfg = Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $cfg.settings.addToContextMenu = $false
+    $cfg | ConvertTo-Json -Depth 6 | Set-Content $cfgPath -Encoding UTF8
+    $script:Proc = Start-App
+    Start-Sleep -Milliseconds 1200
+    Check ((-not (Reg-Exists $filesKey)) -and (-not (Reg-Exists $bgKey))) '关掉开关后两个右键菜单根键被删除'
 }
 
 # ---------------------------------------------------------------- 测试：单实例与设置窗口
@@ -686,7 +1130,8 @@ function Test-Settings {
     [void][W]::PostMessage($w, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 700
     Check ((Window-ByTitle '桌面抽屉 — 设置') -eq [IntPtr]::Zero) '设置窗口可以关闭'
-    Check (@(Get-Process DeskDrawer -ErrorAction SilentlyContinue).Count -eq 1) '始终只有一个应用进程'
+    # 同一数据目录只允许一个实例：应用进程总数 = 外来实例数 + 测试实例这 1 个
+    Check (@(Get-AppProcesses).Count -eq ($script:ForeignIds.Count + 1)) "始终只有一个应用进程（外来 $($script:ForeignIds.Count) + 测试 1，实际 $(@(Get-AppProcesses).Count)）"
 }
 
 # ---------------------------------------------------------------- 测试：开机自启
@@ -711,6 +1156,7 @@ function Test-Autostart {
 # ---------------------------------------------------------------- 测试：右键菜单
 function Test-Menu {
     $a = Panel '测试A'
+    Move-PanelToFreeSpot $a | Out-Null
     $cfgPath = Join-Path $DataRoot 'config.json'
     function Folder-A {
         $cfg = Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -719,6 +1165,7 @@ function Test-Menu {
 
     # 1) 新建子文件夹…
     $menu = Open-TitleMenu $a
+    if ($script:Skipped) { Info 'SKIP  面板被遮挡，右键菜单没弹出'; return }
     Check ($menu -ne [IntPtr]::Zero) '右键标题栏弹出菜单'
     if ($menu -eq [IntPtr]::Zero) { return }
     Save-Shot $menu 'menu-folder'
@@ -792,6 +1239,70 @@ function Wait-Async($inv) {
     if ($inv) { $null = $inv.Ps.EndInvoke($inv.Handle); $inv.Ps.Dispose() }
 }
 function Read-Config { return (Get-Content (Join-Path $DataRoot 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json) }
+
+# ---------------------------------------------------------------- 测试：主题切换（UI 自动化，不注入鼠标）
+function Test-Theme {
+    Start-Process -FilePath $Exe -ArgumentList "--data-dir `"$DataRoot`"" | Out-Null
+    $settings = Wait-Window '桌面抽屉 — 设置' 8000
+    Check ($settings -ne [IntPtr]::Zero) '打开设置窗口'
+    if ($settings -eq [IntPtr]::Zero) { return }
+    Start-Sleep -Milliseconds 800
+    Save-Shot $settings 'settings-light'
+
+    # 在下拉里按名称选中一项。
+    # 注意：弹窗 hwnd 的 UIA 树里 ListItem 不暴露 SelectionItemPattern，必须从 ComboBox 元素的子树里找
+    function Select-ComboItem([System.Windows.Automation.AutomationElement]$combo, [string]$name) {
+        $combo.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+        Start-Sleep -Milliseconds 450
+        $item = $null
+        $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+        $all = $combo.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+        foreach ($e in $all) {
+            if ($e.Current.Name -eq $name) { $item = $e; break }
+        }
+        if (-not $item) { Info "SKIP  下拉里没有「$name」"; return $false }
+        $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        Start-Sleep -Milliseconds 600
+        return $true
+    }
+
+    $combo = Find-ById $settings ([System.Windows.Automation.ControlType]::ComboBox) 'CmbTheme'
+    if (-not $combo) { Check $false '找到主题下拉框'; [void][W]::PostMessage($settings, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); return }
+
+    # 切到深色 → 截图 + 断言配置
+    if (-not (Select-ComboItem $combo '深色')) { [void][W]::PostMessage($settings, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); return }
+    Save-Shot $settings 'settings-dark'
+    Check ((Read-Config).settings.theme -eq 'Dark') '切到深色后配置里 theme = Dark'
+
+    # 深色下的面板右键菜单（先把面板挪到空闲位置，避开用户正在用的窗口）
+    $a = Panel '测试A'
+    Move-PanelToFreeSpot $a | Out-Null
+    $menu = Open-TitleMenu $a
+    if ($menu -ne [IntPtr]::Zero) {
+        Save-Shot $menu 'menu-dark'
+        if ([W]::PidOf([W]::GetForegroundWindow()) -eq [uint32]$script:Proc.Id) { [void][W]::SendKey([W]::VkEscape) }
+    }
+    else { Info 'SKIP  深色菜单截图被遮挡' }
+    Start-Sleep -Milliseconds 400
+
+    # 切到浅色 → 菜单再截一张
+    if (-not (Select-ComboItem $combo '浅色')) { [void][W]::PostMessage($settings, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); return }
+    Check ((Read-Config).settings.theme -eq 'Light') '切到浅色后配置里 theme = Light'
+    $menu = Open-TitleMenu $a
+    if ($menu -ne [IntPtr]::Zero) {
+        Save-Shot $menu 'menu-light'
+        if ([W]::PidOf([W]::GetForegroundWindow()) -eq [uint32]$script:Proc.Id) { [void][W]::SendKey([W]::VkEscape) }
+    }
+    else { Info 'SKIP  浅色菜单截图被遮挡' }
+    Start-Sleep -Milliseconds 400
+
+    # 恢复跟随系统
+    if (-not (Select-ComboItem $combo '跟随系统')) { [void][W]::PostMessage($settings, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); return }
+    Check ((Read-Config).settings.theme -eq 'System') '主题恢复为跟随系统'
+
+    [void][W]::PostMessage($settings, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 600
+}
 
 function Test-Manage {
     Start-Process -FilePath $Exe -ArgumentList "--data-dir `"$DataRoot`"" | Out-Null
@@ -879,7 +1390,12 @@ try {
             'menu' { Test-Menu }
             'move' { Test-Move }
             'resize' { Test-Resize }
+            'multiselect' { Test-MultiSelect }
+            'dragout' { Test-DragOut }
+            'dragsettings' { Test-DragSettings }
+            'ctxmenu' { Test-CtxMenu }
             'settings' { Test-Settings }
+            'theme' { Test-Theme }
             'manage' { Test-Manage }
             'autostart' { Test-Autostart }
             default { Info "未知测试: $t" }
@@ -898,11 +1414,11 @@ catch {
 }
 finally {
     Stop-App
-    # 无论如何都不要留下测试写入的启动项
-    $expected = '"' + [IO.Path]::GetFullPath($Exe) + '"'
-    if ((Get-ItemProperty $RunKey -ErrorAction SilentlyContinue).DeskDrawer -eq $expected) {
-        Remove-ItemProperty -Path $RunKey -Name DeskDrawer -ErrorAction SilentlyContinue
-    }
+    # 无论如何都把启动项恢复成测试前的样子（包括用户旧版实例的 DesktopFolders 值）
+    Restore-RunValues
+    # 测试写入的右键菜单注册表键：只删这两个键，不碰别的
+    Remove-Item 'HKCU:\Software\Classes\AllFilesystemObjects\shell\DeskDrawer' -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item 'HKCU:\Software\Classes\Directory\Background\shell\DeskDrawer' -Recurse -Force -ErrorAction SilentlyContinue
 }
 Write-Host "`n失败项: $script:Fail" -ForegroundColor $(if ($script:Fail -eq 0) { 'Green' } else { 'Red' })
 exit $script:Fail

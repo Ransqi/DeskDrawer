@@ -18,6 +18,7 @@ public partial class FolderEditDialog : Window
     public FolderEditDialog()
     {
         InitializeComponent();
+        WindowTheme.ApplyTitleBar(this);
     }
 
     private FolderEditDialog(bool editing)
