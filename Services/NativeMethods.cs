@@ -303,9 +303,21 @@ public static class Native
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     public interface IShellItemImageFactory
     {
-        /// 成功时返回 HBITMAP（32bpp premultiplied alpha DIB），调用方负责 DeleteObject 释放
+        /// 成功时返回 HBITMAP（32bpp premultiplied alpha DIB），调用方负责 DeleteObject 释放。
+        /// 注意：size 必须按 SIZE 结构体整体传值（原生签名 GetImage(SIZE, SIIGBF, HBITMAP*)）；
+        /// 不能拆成两个 int——x64 下 8 字节结构只占一个寄存器，两个 int 占两个寄存器会导致
+        /// 后续参数错位，shell 内部把乱值当指针写入直接访问违例崩溃。
         [PreserveSig]
-        int GetImage(int cx, int cy, uint flags, out IntPtr phbm);
+        int GetImage(SIZE size, uint flags, out IntPtr phbm);
+    }
+
+    /// SIZE（windef.h）：GetImage 等按值传尺寸用的 8 字节结构
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SIZE
+    {
+        public int cx;
+        public int cy;
+        public SIZE(int cx, int cy) { this.cx = cx; this.cy = cy; }
     }
 
     /// 从解析路径创建 IShellItem 并取 IShellItemImageFactory；返回 HRESULT，0 为成功

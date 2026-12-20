@@ -93,7 +93,7 @@ public static class IconService
         }
 
         // ICONONLY：只要图标不要缩略图；BIGGERSIZEOK：允许返回稍大的原图，交给 UI 缩小以保证清晰
-        hr = factory.GetImage(size, size, Native.SIIGBF_ICONONLY | Native.SIIGBF_BIGGERSIZEOK, out var hbmp);
+        hr = factory.GetImage(new Native.SIZE(size, size), Native.SIIGBF_ICONONLY | Native.SIIGBF_BIGGERSIZEOK, out var hbmp);
         if (hr != 0 || hbmp == IntPtr.Zero)
         {
             return null;
