@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -32,9 +33,9 @@ public static class IconService
         GetImageList(SHIL_JUMBO);
     }
 
-    public static void GetIconAsync(string path, long lastWriteTick, int size, Action<BitmapSource?> callback)
+    public static void GetIconAsync(string path, long lastWriteTick, int size, double dpi, Action<BitmapSource?> callback)
     {
-        var key = path + "|" + lastWriteTick + "|" + size;
+        var key = path + "|" + lastWriteTick + "|" + size + "|" + Math.Round(dpi);
         if (Cache.TryGetValue(key, out var hit))
         {
             Post(callback, hit);
@@ -46,7 +47,7 @@ public static class IconService
             BitmapSource? icon;
             try
             {
-                icon = Load(path, size);
+                icon = Load(path, size, dpi);
             }
             catch (Exception ex)
             {
@@ -71,10 +72,10 @@ public static class IconService
         app.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => callback(icon)));
     }
 
-    private static BitmapSource? Load(string path, int size)
+    private static BitmapSource? Load(string path, int size, double dpi)
     {
         // 主路径：让 shell 解析真实图标（desktop.ini 自定义图标 / 系统特殊文件夹 / .lnk 目标 + 角标）
-        var icon = TryLoadViaItemFactory(path, size);
+        var icon = TryLoadViaItemFactory(path, size, dpi);
         if (icon != null)
         {
             return icon;
@@ -83,7 +84,7 @@ public static class IconService
         return LoadFromImageList(path, size);
     }
 
-    private static BitmapSource? TryLoadViaItemFactory(string path, int size)
+    private static BitmapSource? TryLoadViaItemFactory(string path, int size, double dpi)
     {
         var iid = Native.IID_IShellItemImageFactory;
         var hr = Native.SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out var factory);
@@ -92,20 +93,30 @@ public static class IconService
             return null;
         }
 
-        // ICONONLY：只要图标不要缩略图；BIGGERSIZEOK：允许返回稍大的原图，交给 UI 缩小以保证清晰
-        hr = factory.GetImage(new Native.SIZE(size, size), Native.SIIGBF_ICONONLY | Native.SIIGBF_BIGGERSIZEOK, out var hbmp);
+        // 文件夹不能带 SIIGBF_ICONONLY（#5）：资源管理器 48px 中等图标视图显示的是
+        // "文件夹轮廓 + 内容预览瓦片"的缩略图，ICONONLY 会强制退回无预览的纯色文件夹图标，
+        // 看起来就成了"空文件夹图标"，与资源管理器不一致。文件与 .lnk 仍用 ICONONLY
+        // （文件按类型图标显示、.lnk 显示目标图标 + 角标，与资源管理器一致且提取更快）。
+        // 一律请求 256px 原图：GetImage 直接按小尺寸出图时 shell 用近邻式廉价缩放，
+        // 边缘带硬锯齿（实测 48px 请求的位图 alpha 边缘过渡 ~0.2px，桌面 ~3.5px）；
+        // 从 256 原图由 WPF HighQuality 缩小到档位尺寸，与资源管理器（jumbo 图标缩小）
+        // 视觉一致且平滑。
+        var flags = Directory.Exists(path)
+            ? Native.SIIGBF_BIGGERSIZEOK
+            : Native.SIIGBF_ICONONLY | Native.SIIGBF_BIGGERSIZEOK;
+        hr = factory.GetImage(new Native.SIZE(256, 256), flags, out var hbmp);
         if (hr != 0 || hbmp == IntPtr.Zero)
         {
             return null;
         }
-        return FromHBitmap(hbmp);
+        return FromHBitmap(hbmp, dpi);
     }
 
     /// HBITMAP → Pbgra32 位图。GetImage 返回的是 32bpp（premultiplied alpha）DIB，
     /// CreateBitmapSourceFromHBitmap 会丢弃 alpha 导致半透明边缘发黑，所以用 GetDIBITS 自己读像素；
     /// Pbgra32 同为 premultiplied BGRA 布局，像素可直接按字节拷贝。
     /// HBITMAP 的所有权在本方法内，任何分支都必须 DeleteObject，避免 GDI 句柄泄漏。
-    private static BitmapSource? FromHBitmap(IntPtr hbmp)
+    private static BitmapSource? FromHBitmap(IntPtr hbmp, double dpi)
     {
         try
         {
@@ -143,7 +154,35 @@ public static class IconService
                 }
             }
 
-            var source = BitmapSource.Create(width, height, 96, 96, PixelFormats.Pbgra32, null, pixels, width * 4);
+            // 部分图标（如外挂 .ico 只有 16/32/64 小帧）shell 拒绝放大到 256，
+            // 会把小图案居中贴在大画布上，四周全是透明留白；直接显示图案只占
+            // 格子中央一小块。检测 alpha 内容占比，过小则裁掉留白、按内容补成
+            // 正方形（留 3% 边距），让图案与其它图标一样撑满显示盒。
+            // 内容占比正常（≥72%）的图标不动，保持与桌面完全一致。
+            if (hasAlpha)
+            {
+                var (bx, by, bw, bh) = MeasureAlphaBounds(pixels, width, height);
+                if (bw > 0 && bh > 0)
+                {
+                    var contentSide = Math.Max(bw, bh);
+                    var canvasSide = Math.Max(width, height);
+                    if (contentSide * 10 < canvasSide * 7)
+                    {
+                        var target = (int)Math.Round(contentSide * 1.06);
+                        if (target > 0)
+                        {
+                            var trimmed = BuildSquare(pixels, width, bx, by, bw, bh, target);
+                            var padded = BitmapSource.Create(target, target, dpi, dpi, PixelFormats.Pbgra32, null, trimmed, target * 4);
+                            padded.Freeze();
+                            return padded;
+                        }
+                    }
+                }
+            }
+
+            // 位图标成显示器实际缩放（125% → 120）。位图是 256px 原图，自然尺寸远大于
+            // UI 显示盒，Image 的 HighQuality 缩小负责平滑边缘（桌面图标同款管线）
+            var source = BitmapSource.Create(width, height, dpi, dpi, PixelFormats.Pbgra32, null, pixels, width * 4);
             source.Freeze();
             return source;
         }
@@ -151,6 +190,50 @@ public static class IconService
         {
             Native.DeleteObject(hbmp);
         }
+    }
+
+    /// 扫描可见内容（alpha > 100）的包围盒。阈值取高是为了忽略图标自带的
+    /// 淡阴影/光晕（alpha 常在 10~60，能铺满画布把包围盒撑大）。
+    private static (int x, int y, int w, int h) MeasureAlphaBounds(byte[] pixels, int width, int height)
+    {
+        var minX = width;
+        var minY = height;
+        var maxX = -1;
+        var maxY = -1;
+        for (var y = 0; y < height; y++)
+        {
+            var row = y * width * 4;
+            for (var x = 0; x < width; x++)
+            {
+                if (pixels[row + x * 4 + 3] > 100)
+                {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        if (maxX < 0)
+        {
+            return (0, 0, 0, 0);
+        }
+        return (minX, minY, maxX - minX + 1, maxY - minY + 1);
+    }
+
+    /// 把内容包围盒裁出并居中放到 target×target 的透明画布上。
+    private static byte[] BuildSquare(byte[] pixels, int width, int bx, int by, int bw, int bh, int target)
+    {
+        var result = new byte[target * target * 4];
+        var offX = (target - bw) / 2;
+        var offY = (target - bh) / 2;
+        for (var y = 0; y < bh; y++)
+        {
+            var srcRow = (by + y) * width * 4 + bx * 4;
+            var dstRow = ((offY + y) * target + offX) * 4;
+            Buffer.BlockCopy(pixels, srcRow, result, dstRow, bw * 4);
+        }
+        return result;
     }
 
     /// 老链路兜底：SHGetFileInfo 拿系统图标索引，再从图像列表取 HICON。

@@ -154,8 +154,8 @@
             <DataTemplate>
               <StackPanel Width="{Binding LabelWidth, RelativeSource={RelativeSource AncestorType=Window}}"
                           ToolTip="{Binding DisplayName}">
-                <Grid Width="{Binding IconSize, RelativeSource={RelativeSource AncestorType=Window}}"
-                      Height="{Binding IconSize, RelativeSource={RelativeSource AncestorType=Window}}">
+                <Grid Width="{Binding IconDisplaySize, RelativeSource={RelativeSource AncestorType=Window}}"
+                      Height="{Binding IconDisplaySize, RelativeSource={RelativeSource AncestorType=Window}}">
                   <Border x:Name="Placeholder" CornerRadius="6" Background="#1FFFFFFF" Visibility="Collapsed" />
                   <Image Source="{Binding Icon}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
                 </Grid>

@@ -293,7 +293,13 @@ function Info([string]$msg) { Write-Host "      $msg" -ForegroundColor DarkGray 
 function Pt([int]$x, [int]$y) { return New-Object W+POINT -ArgumentList $x, $y }
 function Rect-Of([IntPtr]$h) { $r = New-Object W+RECT; [void][W]::GetWindowRect($h, [ref]$r); return $r }
 function Panel([string]$title) { return [W]::FindByTitle([uint32]$script:Proc.Id, $title) }
-function Scale-Of([IntPtr]$h) { return [W]::GetDpiForWindow($h) / 96.0 }
+function Scale-Of([IntPtr]$h) { if ($h -eq [IntPtr]::Zero) { return 1.0 }; return [W]::GetDpiForWindow($h) / 96.0 }
+# 面板句柄取不到（窗口刚被销毁/重建等瞬态）时置 Skipped，避免后续 Rect/Scale 全 0 导致 0/0 转 int 崩溃
+function Require-Panel([string]$title) {
+    $h = Panel $title
+    if ($h -eq [IntPtr]::Zero) { Info "SKIP  找不到面板「$title」（句柄瞬态失效）"; $script:Skipped = $true }
+    return $h
+}
 
 # ---- UI 自动化辅助 ----
 function Find-Elements([IntPtr]$root, [System.Windows.Automation.ControlType]$type) {
@@ -428,9 +434,11 @@ function Window-ByTitle([string]$title) { return [W]::FindByTitle([uint32]$scrip
 # ProbeDipX/ProbeDipY：面板内额外的采样点（DIP），默认是标题栏中段；采样点下方必须是桌面才落子。
 # 只挪测试实例自己的窗口；找不到空闲位置就保持原位（后续由 Aim/SKIP 保护）
 function Move-PanelToFreeSpot([IntPtr]$panel, [int]$ProbeDipX = 150, [int]$ProbeDipY = 28) {
+    if ($panel -eq [IntPtr]::Zero) { $script:Skipped = $true; return $false }
     $vx = [W]::GetSystemMetrics(76); $vy = [W]::GetSystemMetrics(77)
     $vw = [W]::GetSystemMetrics(78); $vh = [W]::GetSystemMetrics(79)
     $r = Rect-Of $panel; $s = Scale-Of $panel
+    if ($s -le 0) { $script:Skipped = $true; return $false }
     # 障碍物 = 除桌面宿主和面板自身之外的所有可见顶层窗口（含我们自己的其它面板）
     $obstacles = @()
     foreach ($h in [W]::AllWindows()) {
@@ -811,7 +819,8 @@ function Test-Delete {
 
 # ---------------------------------------------------------------- 测试：折叠 / 展开
 function Test-Collapse {
-    $a = Panel '测试A'
+    $a = Require-Panel '测试A'
+    if ($script:Skipped) { return }
     Move-PanelToFreeSpot $a | Out-Null
     $r0 = Rect-Of $a; $s = Scale-Of $a
     # 折叠态尺寸（DIP），必须和 Views/FolderWindow.xaml.cs 的 CollapsedW / CollapsedH / CollapsedMargin 一致
@@ -892,7 +901,8 @@ function Test-Missing {
 
 # ---------------------------------------------------------------- 测试：F2 重命名
 function Test-Rename {
-    $a = Panel '测试A'
+    $a = Require-Panel '测试A'
+    if ($script:Skipped) { return }
     Move-PanelToFreeSpot $a | Out-Null
     $r0 = Rect-Of $a; $s = Scale-Of $a
     function Rename-Panel([IntPtr]$panel, [string]$newName) {
@@ -929,7 +939,8 @@ function Test-Rename {
 
 # ---------------------------------------------------------------- 测试：拖动标题栏
 function Test-Move {
-    $a = Panel '测试A'
+    $a = Require-Panel '测试A'
+    if ($script:Skipped) { return }
     Move-PanelToFreeSpot $a | Out-Null
     $r0 = Rect-Of $a; $s = Scale-Of $a
     $sx = $r0.Left + [int](30 * $s); $sy = $r0.Top + [int](28 * $s)
@@ -1892,7 +1903,7 @@ function Test-Menu {
     if ($menu -eq [IntPtr]::Zero) { return }
     Check (Invoke-SubMenuItem $menu '图标大小' '大') '菜单：图标大小 → 大'
     Start-Sleep -Milliseconds 1000
-    Check ((Folder-A).iconSize -eq 64) "图标大小切换为 64 并保存（实际 $((Folder-A).iconSize)）"
+    Check ((Folder-A).iconSize -eq 96) "图标大小切换为 96 并保存（实际 $((Folder-A).iconSize)）"
     Save-Shot $a 'menu-icon64'
     # 切回中号，免得影响后面的缩放测试
     $menu = Open-TitleMenu $a

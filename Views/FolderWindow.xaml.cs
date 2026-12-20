@@ -32,7 +32,8 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     // 折叠视图四周的透明边距（XAML 里 CollapsedView 的 Margin），必须算进窗口尺寸，
     // 否则右边和下边的框线会被窗口裁掉
     private const double CollapsedMargin = 10;
-    private static readonly int[] IconSizes = { 32, 48, 64, 96 };
+    // 与 Windows 对齐：小=32、中=48、大=96（桌面默认三档），特大=256（资源管理器超大图标）
+    private static readonly int[] IconSizes = { 32, 48, 96, 256 };
     private static readonly Brush HoverBrush = Frozen("#1FFFFFFF");
     private static readonly Brush AccentBrush = Frozen("#FF7EB2F0");
     private static readonly Brush NormalBorderBrush = Frozen("#30FFFFFF");
@@ -119,6 +120,11 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     public double LabelWidth => _cfg.IconSize + 20;
 
+    // Windows 桌面的图标档位（32/48/96/256）是物理像素，不随显示缩放变化；WPF 按 DIP 渲染会乘上
+    // 缩放倍数（125% 时 48 DIP 画成 60 物理像素）。除以当前缩放，让图标在屏幕上始终是设定值的
+    // 物理像素，与桌面图标一致；图标位图本身也是按物理像素请求的，正好 1:1 不缩放。
+    public double IconDisplaySize => _cfg.IconSize / Scale;
+
     /// Grid placement of the icons (see IconGrid).
     public IconLayout Layout { get; }
 
@@ -165,6 +171,14 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     {
         base.OnSourceInitialized(e);
         _hwnd = new WindowInteropHelper(this).Handle;
+        // 构造函数里的首次图标加载发生在句柄创建前，拿不到真实 DPI；句柄就绪后按实际缩放重提
+        var dpi = (double)Native.GetDpiForWindow(_hwnd);
+        if (Math.Abs(dpi - _iconDpi) > 0.5)
+        {
+            _iconDpi = dpi;
+            _iconsStale = true;
+            RefreshItems();
+        }
         // 先按配置摆好窗口，再挂钩子：这些调用会同步触发 WM_WINDOWPOSCHANGED，
         // 若钩子已就位，会把窗口的默认矩形误写回配置
         Native.MakeToolWindow(_hwnd);
@@ -237,6 +251,19 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             {
                 // lParam 不是字符串时忽略
             }
+        }
+        else if (msg == Native.WM_DPICHANGED)
+        {
+            // 拖到不同缩放率的显示器时 Scale 变了：显示尺寸重算（保持物理像素不变），
+            // 位图按新 DPI 重新提取（保证 1:1 不重采样）
+            var dpi = (double)Native.GetDpiForWindow(_hwnd);
+            if (Math.Abs(dpi - _iconDpi) > 0.5)
+            {
+                _iconDpi = dpi;
+                _iconsStale = true;
+                RefreshItems();
+            }
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IconDisplaySize)));
         }
         else if (_taskbarCreatedMsg != 0 && (uint)msg == _taskbarCreatedMsg)
         {
@@ -329,6 +356,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         CollapsedView.Background = glass;
 
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IconSize)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IconDisplaySize)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TileWidth)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TileHeight)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LabelWidth)));
@@ -639,6 +667,11 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         }));
     }
 
+    // 图标位图的 DPI：标成显示器实际缩放后，位图自然尺寸 = 显示盒尺寸，WPF 全程 1:1 不重采样。
+    // 换到不同缩放率的显示器后需要重新提取（_iconsStale）；切图标档位同理（旧位图拉伸会发虚）。
+    private double _iconDpi = 96;
+    private bool _iconsStale;
+
     private async void RefreshItems()
     {
         if (_closed)
@@ -684,7 +717,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
         foreach (var entry in fresh ?? new List<ItemEntry>())
         {
-            if (old.TryGetValue(entry.FullPath, out var previous) && previous.LastWriteTick == entry.LastWriteTick)
+            if (!_iconsStale && old.TryGetValue(entry.FullPath, out var previous) && previous.LastWriteTick == entry.LastWriteTick)
             {
                 entry.Icon = previous.Icon;
             }
@@ -693,7 +726,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             if (entry.Icon == null)
             {
                 var size = _cfg.IconSize;
-                IconService.GetIconAsync(entry.FullPath, entry.LastWriteTick, size, icon =>
+                IconService.GetIconAsync(entry.FullPath, entry.LastWriteTick, size, _iconDpi, icon =>
                 {
                     if (token != _refreshToken)
                     {
@@ -708,6 +741,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
                 });
             }
         }
+        _iconsStale = false;
         UpdatePreview();
 
         // 重建列表后恢复之前所有仍然存在的选中项
@@ -1026,6 +1060,28 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
                 }
             }
         }
+        // 拖出落点在桌面时补发图标重解析通知（#9）：外壳自己执行的移动偶发让桌面快捷方式
+        // 图标缓存陈旧，UPDATEITEM 强制桌面对新位置立即重新取图标。落点不是桌面时无从得知，
+        // 只能尽力覆盖最常见场景；源已不在，UPDATEITEM 自身无副作用。
+        if ((effect & DragDropEffects.Move) != 0)
+        {
+            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            foreach (var src in paths)
+            {
+                var landing = Path.Combine(desktop, Path.GetFileName(src));
+                if (File.Exists(landing) || Directory.Exists(landing))
+                {
+                    try
+                    {
+                        Native.SHChangeNotify(Native.SHCNE_UPDATEITEM, Native.SHCNF_PATH | Native.SHCNF_FLUSH, landing);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Error("拖出后刷新桌面通知失败", ex);
+                    }
+                }
+            }
+        }
         RunPendingRefresh();
     }
 
@@ -1185,6 +1241,9 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         _cfg.IconSize = pixels;
         ApplyConfig();
         ApplyBounds();
+        // 位图按新档位重新提取：继续用旧位图拉伸显示会发虚、出锯齿
+        _iconsStale = true;
+        RefreshItems();
         App.Host.Save();
     }
 
@@ -1420,7 +1479,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         menu.Items.Add(mode);
 
         var size = new MenuItem { Header = "图标大小" };
-        var labels = new Dictionary<int, string> { { 32, "小" }, { 48, "中" }, { 64, "大" }, { 96, "特大" } };
+        var labels = new Dictionary<int, string> { { 32, "小" }, { 48, "中" }, { 96, "大" }, { 256, "特大" } };
         foreach (var pixels in IconSizes)
         {
             size.Items.Add(CheckMi($"{labels[pixels]}（{pixels}px）", _cfg.IconSize == pixels, () => SetIconSize(pixels)));

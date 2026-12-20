@@ -15,7 +15,7 @@ namespace DeskDrawer.Views;
 
 public partial class SettingsWindow : Window
 {
-    private static readonly int[] IconSizes = { 32, 48, 64, 96 };
+    private static readonly int[] IconSizes = { 32, 48, 96, 256 };
     private bool _loading = true;
 
     public SettingsWindow()
@@ -81,7 +81,7 @@ public partial class SettingsWindow : Window
         TxtDefaultRoot.Text = Settings.DefaultRoot;
         CmbMode.ItemsSource = new[] { "悬浮遮挡", "鼠标穿透" };
         CmbMode.SelectedIndex = (int)Settings.DefaultDisplayMode;
-        CmbIcon.ItemsSource = new[] { "小（32px）", "中（48px）", "大（64px）", "特大（96px）" };
+        CmbIcon.ItemsSource = new[] { "小（32px）", "中（48px）", "大（96px）", "特大（256px）" };
         var iconIndex = Array.IndexOf(IconSizes, Settings.DefaultIconSize);
         CmbIcon.SelectedIndex = iconIndex < 0 ? 1 : iconIndex;
         ChkContextMenu.IsChecked = Settings.AddToContextMenu;
@@ -98,6 +98,10 @@ public partial class SettingsWindow : Window
 
     /// The theme changed while the settings window is open (switched by the user or by the system); refreshes the dynamic parts other than the colors shown by the list.
     public void OnThemeChanged() => RefreshList();
+
+    // 设置窗口是无模态窗口（Show 而非 ShowDialog），IsCancel 只对模态对话框生效，
+    // 所以必须显式调用 Close()
+    private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
     private void ChkStartup_Click(object sender, RoutedEventArgs e)
     {

@@ -59,8 +59,16 @@ public static class FileOperations
             return false;
         }
 
-        // 操作成功后主动通知 shell 刷新，避免 Explorer 图标缓存偶发陈旧（#9：拖入拖出后快捷方式图标丢失）
-        NotifyShellChanged(func, from, to);
+        // 操作成功后主动通知 shell 刷新，避免 Explorer 图标缓存偶发陈旧（#9：拖入拖出后快捷方式图标丢失）。
+        // 通知是尽力而为：文件操作已完成，通知失败只记日志，不能向上报“操作没有完成”误导用户。
+        try
+        {
+            NotifyShellChanged(func, from, to);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("刷新 shell 通知失败", ex);
+        }
         return true;
     }
 

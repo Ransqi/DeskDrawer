@@ -32,6 +32,7 @@ public static class Native
     public const int WM_WINDOWPOSCHANGING = 0x0046;
     public const int WM_WINDOWPOSCHANGED = 0x0047;
     public const int WM_SETTINGCHANGE = 0x001A;
+    public const int WM_DPICHANGED = 0x02E0;
 
     public const uint GA_ROOT = 2;
     public const uint ASFW_ANY = 0xFFFFFFFF;
@@ -447,7 +448,8 @@ public static class Native
     public const uint SHCNF_PATH = 0x5;           // dwItem1 是 Unicode 路径（SHCNF_PATHW）
     public const uint SHCNF_FLUSH = 0x1000;       // 立即处理通知，不排队
 
-    [DllImport("shell32.dll")]
+    // 导出名是 SHChangeNotify，不能用本地方法名 SHChangeNotifyNative 去找入口点（会 EntryPointNotFoundException）
+    [DllImport("shell32.dll", EntryPoint = "SHChangeNotify")]
     private static extern void SHChangeNotifyNative(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
 
     /// 用路径形式（SHCNF_PATH）发一条 shell 变更通知

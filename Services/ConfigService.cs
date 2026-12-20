@@ -142,9 +142,9 @@ public sealed class ConfigService
         }
         foreach (var folder in Config.Folders)
         {
-            if (folder.IconSize is not (32 or 48 or 64 or 96))
+            if (folder.IconSize is not (32 or 48 or 96 or 256))
             {
-                folder.IconSize = Config.Settings.DefaultIconSize is 32 or 48 or 64 or 96 ? Config.Settings.DefaultIconSize : 48;
+                folder.IconSize = Config.Settings.DefaultIconSize is 32 or 48 or 96 or 256 ? Config.Settings.DefaultIconSize : 48;
             }
             // 拖出不支持“每次询问”：旧值一律回到跟随默认
             if (folder.DragOutAction == DropAction.Ask)
