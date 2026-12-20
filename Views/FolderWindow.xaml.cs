@@ -72,6 +72,10 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     // 不走外部落放，也不在 DoDragDrop 返回 Move 后"补全移动"删原文件（见 Window_Drop）
     private bool _selfDropHandled;
 
+    // Ctrl+X 剪切出去的路径（本面板标成半透明的那些）；Esc 或再次剪切时清空。
+    // 移动粘贴在别的抽屉/资源管理器完成后，条目随目录刷新消失，标记自然失效
+    private readonly HashSet<string> _cutPaths = new(StringComparer.OrdinalIgnoreCase);
+
     private bool _transparent;
     private int _openMenus;
 
@@ -650,6 +654,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             {
                 entry.Icon = previous.Icon;
             }
+            entry.IsCut = _cutPaths.Contains(entry.FullPath);
             _items.Add(entry);
             if (entry.Icon == null)
             {
@@ -1176,7 +1181,14 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         {
             if (cut)
             {
-                FileOperations.Move(_hwnd, files, _cfg.Directory);
+                // 剪切源已经在接收目录里（同一个抽屉里剪切再粘贴）= 无操作，别让 shell 弹"无法移动"报错
+                var movable = files
+                    .Where(f => !string.Equals(Path.GetDirectoryName(f), _cfg.Directory, StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+                if (movable.Length > 0)
+                {
+                    FileOperations.Move(_hwnd, movable, _cfg.Directory);
+                }
             }
             else
             {
@@ -1211,6 +1223,78 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             Log.Error("读取剪贴板标记失败", ex);
         }
         return 1;
+    }
+
+    /// Ctrl+X：把选中项按"剪切"放上剪贴板（CF_HDROP + Preferred DropEffect=Move，资源管理器同款），
+    /// 粘贴方（本程序、资源管理器、其它抽屉）收到后执行移动；条目同时标成半透明。
+    private void CutSelection()
+    {
+        var selected = SelectedEntries();
+        if (selected.Count == 0)
+        {
+            return;
+        }
+        var paths = selected.Select(i => i.FullPath).ToArray();
+        try
+        {
+            WriteFilesToClipboard(paths, 2 /* DROPEFFECT_MOVE */);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("写入剪贴板失败", ex);
+            return;
+        }
+        _cutPaths.Clear();
+        foreach (var path in paths)
+        {
+            _cutPaths.Add(path);
+        }
+        ApplyCutMarks();
+    }
+
+    /// Ctrl+C：把选中项按"复制"放上剪贴板，粘贴方复制。不标半透明（资源管理器同款）；
+    /// 剪贴板被替换，原有剪切标记一并取消。
+    private void CopySelection()
+    {
+        var selected = SelectedEntries();
+        if (selected.Count == 0)
+        {
+            return;
+        }
+        var paths = selected.Select(i => i.FullPath).ToArray();
+        try
+        {
+            WriteFilesToClipboard(paths, 1 /* DROPEFFECT_COPY */);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("写入剪贴板失败", ex);
+            return;
+        }
+        if (_cutPaths.Count > 0)
+        {
+            _cutPaths.Clear();
+            ApplyCutMarks();
+        }
+    }
+
+    /// 文件集合上剪贴板，带 Preferred DropEffect（1 复制 / 2 剪切），资源管理器同款编码。
+    private static void WriteFilesToClipboard(string[] paths, int dropEffect)
+    {
+        var data = new DataObject(DataFormats.FileDrop, paths);
+        var effect = new MemoryStream(4);
+        effect.Write(BitConverter.GetBytes(dropEffect), 0, 4);
+        data.SetData("Preferred DropEffect", effect);
+        Clipboard.SetDataObject(data, true);
+    }
+
+    /// 把 _cutPaths 映射到当前条目上；目录刷新会重建条目实例，所以每次刷新后也要重新标记。
+    private void ApplyCutMarks()
+    {
+        foreach (var entry in _items)
+        {
+            entry.IsCut = _cutPaths.Contains(entry.FullPath);
+        }
     }
 
     private void RecreateDir_Click(object sender, RoutedEventArgs e)
@@ -1450,9 +1534,19 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
                 Paste();
                 e.Handled = true;
                 break;
+            case Key.C when Keyboard.Modifiers == ModifierKeys.Control:
+                CopySelection();
+                e.Handled = true;
+                break;
+            case Key.X when Keyboard.Modifiers == ModifierKeys.Control:
+                CutSelection();
+                e.Handled = true;
+                break;
             case Key.Escape:
                 EndBand(releaseCapture: true);
                 ItemList.SelectedItems.Clear();
+                _cutPaths.Clear();
+                ApplyCutMarks();
                 break;
         }
     }

@@ -141,6 +141,12 @@
                   </ControlTemplate>
                 </Setter.Value>
               </Setter>
+              <!-- 被剪切（Ctrl+X）的条目呈半透明，与资源管理器一致 -->
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding IsCut}" Value="True">
+                  <Setter Property="Opacity" Value="0.45" />
+                </DataTrigger>
+              </Style.Triggers>
             </Style>
           </ListBox.ItemContainerStyle>
           <ListBox.ItemTemplate>

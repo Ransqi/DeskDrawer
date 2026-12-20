@@ -44,5 +44,22 @@ public sealed class ItemEntry : INotifyPropertyChanged
         }
     }
 
+    private bool _isCut;
+
+    /// 剪切标记（Ctrl+X）：为 true 时条目在列表里呈半透明，与资源管理器里被剪切的图标一致。
+    public bool IsCut
+    {
+        get => _isCut;
+        set
+        {
+            if (_isCut == value)
+            {
+                return;
+            }
+            _isCut = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsCut)));
+        }
+    }
+
     public event PropertyChangedEventHandler? PropertyChanged;
 }
