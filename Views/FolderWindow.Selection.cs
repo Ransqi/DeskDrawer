@@ -58,6 +58,7 @@ public partial class FolderWindow
         // 追加模式下保留已有选择作为基础集合
         _bandBase = _bandAdditive ? SelectedEntries() : new List<ItemEntry>();
         _bandSignature = null;
+        ItemList.BandActive = true;
         ItemList.CaptureMouse();
         ItemList.Focus();
         _bandAutoScroll.Start();
@@ -100,6 +101,7 @@ public partial class FolderWindow
         {
             ItemList.ReleaseMouseCapture();
         }
+        ItemList.BandActive = false;
     }
 
     private double BandSize()
