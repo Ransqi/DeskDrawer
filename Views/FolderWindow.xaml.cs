@@ -1473,7 +1473,13 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         menu.Items.Add(Mi(_cfg.IsCollapsed ? "展开" : "折叠", () => SetCollapsed(!_cfg.IsCollapsed)));
         menu.Items.Add(new Separator());
         menu.Items.Add(Mi("设置…", () => App.Host.ShowSettings()));
+        // 「从桌面移除」只把抽屉从桌面撤下（仅移除配置里的入口），源目录和里面的文件原样保留；
+        // 「删除抽屉…」是破坏性操作：连同源目录及其全部文件一起永久删除。红字提示 + 弹确认框兜底防误删。
         menu.Items.Add(Mi("从桌面移除", RemoveFromDesktop));
+        var deleteFolderItem = Mi("删除抽屉…", DeleteFolder);
+        // 用主题令牌而非硬编码红色，深浅色模式下都保持可读的警示色（Theme.DangerForeground 在 Light/Dark 里分别定义）
+        deleteFolderItem.SetResourceReference(MenuItem.ForegroundProperty, "Theme.DangerForeground");
+        menu.Items.Add(deleteFolderItem);
         return menu;
     }
 

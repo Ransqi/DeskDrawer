@@ -12,6 +12,8 @@
   <Style TargetType="Button">
     <Setter Property="Background" Value="{DynamicResource Theme.ControlBackground}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Theme.ControlBorder}" />
+    <!-- 文字颜色必须显式设置：靠继承时某些呈现路径会退回系统黑色，深色主题下几乎看不清 -->
+    <Setter Property="Foreground" Value="{DynamicResource Theme.Text}" />
     <Setter Property="Height" Value="30" />
     <Setter Property="MinWidth" Value="72" />
     <Setter Property="Padding" Value="14,0" />
@@ -75,6 +77,43 @@
             <Trigger Property="IsPressed" Value="True">
               <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Theme.AccentPressed}" />
               <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Theme.AccentPressed}" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Opacity" Value="0.45" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- 危险操作按钮（如「从桌面移除」）：淡红底、红描边红字，悬停/按下加深（深色主题下悬停提亮） -->
+  <Style x:Key="DangerButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+    <Setter Property="Background" Value="{DynamicResource Theme.DangerSoft}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Theme.Danger}" />
+    <Setter Property="Foreground" Value="{DynamicResource Theme.DangerForeground}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="1" CornerRadius="6" SnapsToDevicePixels="True">
+            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                              RecognizesAccessKey="True" SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Theme.DangerSoftHover}" />
+              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Theme.DangerHover}" />
+              <Setter Property="Foreground" Value="{DynamicResource Theme.DangerHover}" />
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Theme.DangerSoftHover}" />
+              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Theme.DangerHover}" />
+              <Setter Property="Foreground" Value="{DynamicResource Theme.DangerHover}" />
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Theme.DangerHover}" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter Property="Opacity" Value="0.45" />

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 
 namespace DeskDrawer.Services;
@@ -36,8 +37,9 @@ public static class FileOperations
     }
 
     /// Returns false if the user cancelled the operation in a system dialog.
-    private static bool Run(IntPtr owner, uint func, IEnumerable<string> from, string[]? to, ushort flags)
+    private static bool Run(IntPtr owner, uint func, IEnumerable<string> fromEnumerable, string[]? to, ushort flags)
     {
+        var from = fromEnumerable as IReadOnlyList<string> ?? fromEnumerable.ToArray();
         var op = new Native.SHFILEOPSTRUCT
         {
             hwnd = owner,
@@ -52,6 +54,46 @@ public static class FileOperations
         {
             throw new IOException($"Shell 文件操作失败（代码 0x{rc:X8}）");
         }
-        return !op.fAnyOperationsAborted;
+        if (op.fAnyOperationsAborted)
+        {
+            return false;
+        }
+
+        // 操作成功后主动通知 shell 刷新，避免 Explorer 图标缓存偶发陈旧（#9：拖入拖出后快捷方式图标丢失）
+        NotifyShellChanged(func, from, to);
+        return true;
+    }
+
+    /// SHFileOperation 本身会发 shell 通知，但 Explorer 的图标缓存偶发陈旧（尤其 .lnk 的图标来自目标文件）。
+    /// 完成后补发 SHChangeNotify 强制 Explorer 立即重解析图标：拖入抽屉再拖出后，桌面快捷方式图标不再偶发丢失。
+    private static void NotifyShellChanged(uint func, IReadOnlyList<string> from, string[]? to)
+    {
+        var notifyFlags = Native.SHCNF_PATH | Native.SHCNF_FLUSH;
+        if (func == FO_MOVE)
+        {
+            // Move 完成后源路径已不存在，UPDATEITEM 对 from 无效；直接刷新目标目录让 Explorer 重解析新位置的图标
+            if (to != null)
+            {
+                foreach (var dir in to)
+                {
+                    Native.SHChangeNotify(Native.SHCNE_UPDATEDIR, notifyFlags, dir);
+                }
+            }
+            return;
+        }
+
+        // Copy / Delete：源路径仍在原地，逐项 UPDATEITEM 让 Explorer 重读图标
+        foreach (var path in from)
+        {
+            Native.SHChangeNotify(Native.SHCNE_UPDATEITEM, notifyFlags, path);
+        }
+        // Copy 时目标目录也刷一下，让新副本立即以正确图标出现
+        if (func == FO_COPY && to != null)
+        {
+            foreach (var dir in to)
+            {
+                Native.SHChangeNotify(Native.SHCNE_UPDATEDIR, notifyFlags, dir);
+            }
+        }
     }
 }

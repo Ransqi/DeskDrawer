@@ -1,19 +1,20 @@
 <Window x:Class="DeskDrawer.Views.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="桌面抽屉 — 设置" Width="760" Height="680" MinWidth="680" MinHeight="600"
+        Title="桌面抽屉 — 设置" Width="760" Height="720" MinWidth="680" MinHeight="694"
         WindowStartupLocation="Manual" ResizeMode="CanResize"
         Background="{DynamicResource Theme.WindowBackground}" Foreground="{DynamicResource Theme.Text}"
         Icon="pack://application:,,,/app.ico">
-  <!-- 680 高的窗口要装下四张卡片 + 底栏（含「对齐」开关），所以这里的间距都偏紧凑；
-       “桌面上的文件夹”列表吃剩余高度，新建/编辑/定位/移除按钮压在它下面 -->
+  <!-- 720 高的窗口要装下四张卡片 + 底栏（含「对齐」开关），还要完整露出新建/编辑/定位/移除按钮行，
+       所以这里的间距都偏紧凑；“桌面上的文件夹”列表吃剩余高度，是唯一的可伸缩区 -->
   <DockPanel Margin="14,12,14,8">
 
     <!-- 底栏：版本 + 配置文件路径 + 关闭 -->
     <DockPanel DockPanel.Dock="Bottom" LastChildFill="False" Margin="0,8,0,0">
-      <Button Content="关闭" DockPanel.Dock="Right" IsCancel="True" MinWidth="80" />
+      <Button Content="关闭" DockPanel.Dock="Right" IsCancel="True" IsDefault="True"
+              Style="{StaticResource AccentButton}" MinWidth="96" />
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-        <TextBlock Text="桌面抽屉 v1.1.0" Foreground="{DynamicResource Theme.TextSecondary}" Margin="0,0,12,0" />
+        <TextBlock x:Name="TxtVersion" Text="桌面抽屉" Foreground="{DynamicResource Theme.TextSecondary}" Margin="0,0,12,0" />
         <TextBlock Text="配置文件：" Foreground="{DynamicResource Theme.TextSecondary}" />
         <TextBlock x:Name="TxtConfigPath" Foreground="{DynamicResource Theme.TextSecondary}" />
         <TextBlock Margin="8,0,0,0">
@@ -90,7 +91,7 @@
             <Button Content="新建…" Click="New_Click" Margin="0,0,8,0" />
             <Button Content="编辑…" Click="Edit_Click" Margin="0,0,8,0" />
             <Button Content="定位" Click="Locate_Click" Margin="0,0,8,0" />
-            <Button Content="从桌面移除" Click="Remove_Click" />
+            <Button Content="从桌面移除" Click="Remove_Click" Style="{StaticResource DangerButton}" />
           </UniformGrid>
           <ListView x:Name="FolderList" MinHeight="96" SelectionMode="Single"
                     MouseDoubleClick="FolderList_MouseDoubleClick"

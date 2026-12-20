@@ -287,4 +287,168 @@ public static class Native
         SetWindowLongPtr(hWnd, GWL_EXSTYLE, ex);
         SetWindowPos(hWnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
+
+    // ---- Shell 图标提取（Issue #5/#9）：IShellItemImageFactory ----
+    // SHGetFileInfo 解析不了 desktop.ini 自定义文件夹图标和系统特殊文件夹图标，
+    // 改由 IShellItemImageFactory::GetImage 让 shell 自己出图（与资源管理器一致）。
+    public const uint SIIGBF_BIGGERSIZEOK = 0x1;   // 允许返回比请求稍大的图标，由 UI 缩小保证清晰
+    public const uint SIIGBF_ICONONLY = 0x4;       // 只要图标，不要缩略图
+
+    /// IShellItemImageFactory 的 IID（shobjidl_core.h）
+    public static readonly Guid IID_IShellItemImageFactory = new("bcc18b79-ba16-442f-80c4-8a59c30c463b");
+
+    /// IShellItemImageFactory：vtable 只有 GetImage 一个方法，声明顺序不能变
+    [ComImport]
+    [Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IShellItemImageFactory
+    {
+        /// 成功时返回 HBITMAP（32bpp premultiplied alpha DIB），调用方负责 DeleteObject 释放
+        [PreserveSig]
+        int GetImage(int cx, int cy, uint flags, out IntPtr phbm);
+    }
+
+    /// 从解析路径创建 IShellItem 并取 IShellItemImageFactory；返回 HRESULT，0 为成功
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SHCreateItemFromParsingName(string pszPath, IntPtr pbc, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory ppv);
+
+    // ---- GDI：读取 HBITMAP 像素（GetImage 返回的位图带 alpha，CreateBitmapSourceFromHBitmap 处理不了）----
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAP
+    {
+        public int bmType;
+        public int bmWidth;
+        public int bmHeight;
+        public int bmWidthBytes;
+        public ushort bmPlanes;
+        public ushort bmBitsPixel;
+        public IntPtr bmBits;
+    }
+
+    /// BITMAPINFOHEADER：32bpp BI_RGB 无调色板，只需传 header 本身
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAPINFOHEADER
+    {
+        public uint biSize;
+        public int biWidth;
+        public int biHeight;       // 负数 = top-down（第一行在顶部）
+        public ushort biPlanes;
+        public ushort biBitCount;
+        public uint biCompression;
+        public uint biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public uint biClrUsed;
+        public uint biClrImportant;
+    }
+
+    [DllImport("gdi32.dll", EntryPoint = "GetObjectW")]
+    private static extern int GetObject(IntPtr hgdiobj, int cb, ref BITMAP lpvObject);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr hWnd, IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    private static extern int GetDIBits(IntPtr hdc, IntPtr hbmp, uint startScan, uint scanLines, IntPtr bits, ref BITMAPINFOHEADER bi, uint usage);
+
+    [DllImport("gdi32.dll")]
+    public static extern bool DeleteObject(IntPtr hObject);
+
+    /// 读取 HBITMAP 的宽高（height 已取绝对值）；失败返回 false
+    public static bool GetBitmapDimensions(IntPtr hbmp, out int width, out int height)
+    {
+        width = height = 0;
+        var bmp = new BITMAP();
+        if (GetObject(hbmp, Marshal.SizeOf<BITMAP>(), ref bmp) == 0)
+        {
+            return false;
+        }
+        width = bmp.bmWidth;
+        height = Math.Abs(bmp.bmHeight);
+        return true;
+    }
+
+    /// 以 32bpp top-down BGRA 读出整幅像素；失败返回 null。
+    /// GetDIBits 只要求传入一个 DC，用屏幕 DC 的兼容内存 DC 即可（不必选中任何位图）。
+    public static byte[]? GetBitmapPixels32(IntPtr hbmp, int width, int height)
+    {
+        var bi = new BITMAPINFOHEADER
+        {
+            biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
+            biWidth = width,
+            biHeight = -height,
+            biPlanes = 1,
+            biBitCount = 32,
+            biCompression = 0, // BI_RGB
+        };
+        var screen = GetDC(IntPtr.Zero);
+        if (screen == IntPtr.Zero)
+        {
+            return null;
+        }
+        try
+        {
+            var dc = CreateCompatibleDC(screen);
+            if (dc == IntPtr.Zero)
+            {
+                return null;
+            }
+            try
+            {
+                var pixels = new byte[checked(width * 4 * height)];
+                var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+                try
+                {
+                    // 0 = DIB_RGB_COLORS
+                    var ok = GetDIBits(dc, hbmp, 0, (uint)height, handle.AddrOfPinnedObject(), ref bi, 0) != 0;
+                    return ok ? pixels : null;
+                }
+                finally
+                {
+                    handle.Free();
+                }
+            }
+            finally
+            {
+                DeleteDC(dc);
+            }
+        }
+        finally
+        {
+            ReleaseDC(IntPtr.Zero, screen);
+        }
+    }
+
+    // ---- Shell 变更通知（Issue #9）：文件操作完成后强制 Explorer 立即重解析图标 ----
+    // SHFileOperation 自带的通知偶发不够及时，Explorer 图标缓存陈旧会导致拖出后快捷方式图标丢失。
+    public const int SHCNE_UPDATEITEM = 0x2000;   // 单个项变更
+    public const int SHCNE_UPDATEDIR = 0x1000;    // 整个目录变更
+    public const uint SHCNF_PATH = 0x5;           // dwItem1 是 Unicode 路径（SHCNF_PATHW）
+    public const uint SHCNF_FLUSH = 0x1000;       // 立即处理通知，不排队
+
+    [DllImport("shell32.dll")]
+    private static extern void SHChangeNotifyNative(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+
+    /// 用路径形式（SHCNF_PATH）发一条 shell 变更通知
+    public static void SHChangeNotify(int wEventId, uint uFlags, string path)
+    {
+        var ptr = Marshal.StringToCoTaskMemUni(path);
+        try
+        {
+            SHChangeNotifyNative(wEventId, uFlags, ptr, IntPtr.Zero);
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(ptr);
+        }
+    }
 }

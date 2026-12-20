@@ -18,6 +18,11 @@
   <SolidColorBrush x:Key="Theme.AccentHover" Color="#93C0F5" />
   <SolidColorBrush x:Key="Theme.AccentPressed" Color="#6AA3E6" />
   <SolidColorBrush x:Key="Theme.AccentForeground" Color="#0E1A28" />
+  <SolidColorBrush x:Key="Theme.Danger" Color="#E5615C" />
+  <SolidColorBrush x:Key="Theme.DangerHover" Color="#F08782" />
+  <SolidColorBrush x:Key="Theme.DangerSoft" Color="#26E5615C" />
+  <SolidColorBrush x:Key="Theme.DangerSoftHover" Color="#3DE5615C" />
+  <SolidColorBrush x:Key="Theme.DangerForeground" Color="#E5615C" />
   <SolidColorBrush x:Key="Theme.Selection" Color="#2B3D52" />
   <SolidColorBrush x:Key="Theme.MenuHighlight" Color="#323232" />
   <SolidColorBrush x:Key="Theme.Separator" Color="#303030" />

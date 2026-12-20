@@ -2,9 +2,11 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using DeskDrawer.Models;
 using DeskDrawer.Services;
 using Microsoft.Win32;
@@ -23,12 +25,49 @@ public partial class SettingsWindow : Window
         DialogPlacement.CenterOn(this, DialogPlacement.CursorPoint());
         WindowTheme.ApplyTitleBar(this);
         TxtConfigPath.Text = App.Host.Config.ConfigPath;
+        // 页脚版本号运行时读程序集版本（csproj 的 Version），发版不用再手改 XAML
+        var version = typeof(SettingsWindow).Assembly.GetName().Version!;
+        TxtVersion.Text = $"桌面抽屉 v{version.Major}.{version.Minor}.{version.Build}";
         LoadValues();
         RefreshList();
         _loading = false;
+        // 小屏幕适配：默认高度放不下时把窗口压进工作区，底部按钮仍要完整可见
+        Loaded += (_, _) => ClampHeightToWorkArea();
     }
 
     private static AppSettings Settings => App.Host.Settings;
+
+    /// <summary>
+    /// 窗口高度超过所在显示器工作区时向下压：列表是唯一的可伸缩区域，会自动吸收差值；
+    /// 只有屏幕小到连「固定内容 + 列表保底值」都放不下时，按钮才可能被挤出可视区。
+    /// </summary>
+    private void ClampHeightToWorkArea()
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero || !Native.GetWindowRect(hwnd, out var rect))
+        {
+            return;
+        }
+        var center = new Native.POINT((rect.Left + rect.Right) / 2, (rect.Top + rect.Bottom) / 2);
+        var monitor = Native.MonitorFromPoint(center, Native.MONITOR_DEFAULTTONEAREST);
+        var info = new Native.MONITORINFO { cbSize = Marshal.SizeOf<Native.MONITORINFO>() };
+        if (!Native.GetMonitorInfo(monitor, ref info))
+        {
+            return;
+        }
+        // 工作区是物理像素，换算成 WPF 的设备无关单位
+        var scale = ScreenHelper.GetScale(center);
+        var maxOuter = (info.rcWork.Bottom - info.rcWork.Top) / scale;
+        // 按钮完整可见所需的最小外框高度 = 当前窗口总高 - 列表实际高 + 列表保底高（外边距在算式两边相消）
+        var outerFloor = ActualHeight - FolderList.ActualHeight + FolderList.MinHeight;
+        var target = Math.Max(Math.Min(Height, maxOuter), Math.Min(outerFloor, maxOuter));
+        if (target < Height)
+        {
+            Height = target;
+            // 同步下调 MinHeight，避免最小值把窗口重新顶出工作区
+            MinHeight = Math.Min(MinHeight, target);
+        }
+    }
 
     private void LoadValues()
     {

@@ -126,7 +126,7 @@ public static class ContextMenuService
         {
             // 容器键不写 (默认) 值，显示文字放 MUIVerb；ExtendedSubCommandsKey 指向自身，让 Explorer 枚举 shell 子键里的动词
             root.SetValue("MUIVerb", "桌面抽屉");
-            root.SetValue("Icon", exePath + ",0");
+            root.SetValue("Icon", IconValue(exePath));
             root.SetValue("ExtendedSubCommandsKey", RelativePath(rootPath));
 
             var shell = root.CreateSubKey("shell");
@@ -141,7 +141,7 @@ public static class ContextMenuService
                         // 键名带序号，子菜单按设置里文件夹列表的顺序显示
                         using var verb = shell.CreateSubKey($"a{i:D3}_{folder.Id}");
                         verb.SetValue("", VerbText(folder.DropInAction ?? settings.DefaultDropAction, folder.Name));
-                        verb.SetValue("Icon", exePath + ",0");
+                        verb.SetValue("Icon", IconValue(exePath));
                         // %1 = 右键的路径；多选时资源管理器会对每个文件各调用一次
                         using var cmd = verb.CreateSubKey("command");
                         cmd.SetValue("", Command(exePath, "--add-to", folder.Id) + " \"%1\"");
@@ -188,6 +188,10 @@ public static class ContextMenuService
         DropAction.Ask => $"添加到「{name}」…",
         _ => $"添加到「{name}」",
     };
+
+    /// Icon 值必须是 “exe 路径”,索引 的引号格式："C:\path\DeskDrawer.exe",0。
+    /// 裸路径在含空格的目录下 Explorer 解析不了，右键菜单图标会丢失（#7）。
+    private static string IconValue(string exePath) => "\"" + exePath + "\",0";
 
     private static string Command(string exePath, string option, string? argument = null) =>
         argument == null
