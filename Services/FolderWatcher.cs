@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 
 namespace DeskDrawer.Services;
 
-/// 监视面板绑定的目录（以及它的父目录，用来感知目录本身被删除或改名），合并抖动后通知刷新。
+/// Watches the directory bound to a panel (and its parent directory, to detect the directory itself being deleted or renamed) and notifies a refresh after debouncing.
 public sealed class FolderWatcher : IDisposable
 {
     private static readonly TimeSpan Delay = TimeSpan.FromMilliseconds(300);
@@ -22,13 +22,13 @@ public sealed class FolderWatcher : IDisposable
         TryStart();
     }
 
-    /// 目录内容有变化（在线程池线程上触发）。
+    /// Directory contents changed (raised on a thread pool thread).
     public event Action? Changed;
 
-    /// 目录本身被删除（在线程池线程上触发）。
+    /// The directory itself was deleted (raised on a thread pool thread).
     public event Action? DirectoryGone;
 
-    /// 目录本身被改名，参数是新路径（在线程池线程上触发）。
+    /// The directory itself was renamed; the argument is the new path (raised on a thread pool thread).
     public event Action<string>? DirectoryRenamed;
 
     private void TryStart()

@@ -8,7 +8,7 @@ using Microsoft.Win32;
 
 namespace DeskDrawer.Services;
 
-/// 外壳相关的动作：启动项目、定位、属性、快捷方式。
+/// Shell-related actions: launching items, locating them, properties, and shortcuts.
 public static class ShellService
 {
     private const uint STGM_READ = 0x00000000;
@@ -30,7 +30,7 @@ public static class ShellService
 
     public static void OpenFolder(string directory) => Open(directory, directory);
 
-    /// 在资源管理器中打开上级目录并选中该项。
+    /// Opens the parent directory in File Explorer and selects the item.
     public static void ShowInExplorer(string path)
     {
         try
@@ -55,7 +55,7 @@ public static class ShellService
         }
     }
 
-    /// 解析 .lnk 指向的目标；解析不出来时返回 null。
+    /// Resolves the target a .lnk points to; returns null when it cannot be resolved.
     public static string? GetShortcutTarget(string shortcutPath)
     {
         try
@@ -82,7 +82,7 @@ public static class ShellService
         }
     }
 
-    /// 读取 .url（网址快捷方式）里的地址。
+    /// Reads the address stored in a .url (internet shortcut) file.
     public static string? GetUrlTarget(string urlPath)
     {
         try
@@ -143,7 +143,7 @@ public static class ShellService
         return path;
     }
 
-    /// name.ext 不存在就用它，否则依次尝试 name (2).ext、name (3).ext …
+    /// Uses name.ext if it does not exist; otherwise tries name (2).ext, name (3).ext ... in turn.
     public static string UniquePath(string directory, string baseName, string extension)
     {
         var candidate = Path.Combine(directory, baseName + extension);
@@ -154,7 +154,7 @@ public static class ShellService
         return candidate;
     }
 
-    /// 目录下第一个不冲突的“新建文件夹”“新建文件夹 (2)”…
+    /// The first name in the directory that does not conflict: "New folder", "New folder (2)" ...
     public static string UniqueSubdirectory(string directory, string baseName)
     {
         var candidate = Path.Combine(directory, baseName);

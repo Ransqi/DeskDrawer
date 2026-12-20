@@ -4,7 +4,7 @@ using WinForms = System.Windows.Forms;
 
 namespace DeskDrawer.Services;
 
-/// 托盘图标与右键菜单。
+/// Tray icon and context menu.
 public sealed class TrayIcon : IDisposable
 {
     private const string TipText = "桌面抽屉";

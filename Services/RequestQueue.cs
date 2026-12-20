@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace DeskDrawer.Services;
 
-/// 一次命令行请求。第二个实例把请求写进队列，主实例合并处理后删除。
+/// One command-line request. A second instance writes the request into the queue; the main instance merges and processes it, then deletes it.
 public sealed class AppRequest
 {
     public string Type { get; set; } = "";
@@ -16,7 +16,7 @@ public sealed class AppRequest
     public string? Value { get; set; }
 }
 
-/// 请求队列：落在数据目录的 queue\ 下，每个请求一个 .json 文件（先写 .tmp 再改名，避免读到半截）。
+/// Request queue: lives under queue\ in the data directory, one .json file per request (written as .tmp first, then renamed, to avoid reading a half-written file).
 public static class RequestQueue
 {
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -44,7 +44,7 @@ public static class RequestQueue
         }
     }
 
-    /// 读取队列里全部请求；返回 (文件完整路径, 请求)，读不了半截文件就跳过。
+    /// Reads every request in the queue; returns (full file path, request) pairs and skips half-written files that cannot be read.
     public static List<(string File, AppRequest Request)> ReadAll(string dataDir)
     {
         var result = new List<(string, AppRequest)>();

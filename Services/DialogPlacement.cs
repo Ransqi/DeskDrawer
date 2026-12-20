@@ -5,11 +5,11 @@ using System.Windows.Interop;
 
 namespace DeskDrawer.Services;
 
-/// 对话框和设置窗口的位置控制。
+/// Position control for dialogs and the settings window.
 ///
-/// 这里的窗口都没有 Owner（面板位于桌面层，做 owner 会把对话框也压到下面去），
-/// 而 WPF 对没有 Owner 的窗口默认居中到“鼠标所在的显示器”。多显示器时面板在 A 屏、
-/// 对话框却弹到 B 屏，所以改成居中到参考点（面板或光标）所在的显示器。
+/// None of the windows here have an Owner (panels live on the desktop layer, and using one as the owner would push the dialog down there too),
+/// and WPF by default centers a window without an Owner on "the monitor the mouse is on". With multiple monitors the panel may be on screen A
+/// while the dialog pops up on screen B, so dialogs are centered on the monitor that contains the reference point (the panel or the cursor) instead.
 internal static class DialogPlacement
 {
     public static void CenterOn(Window window, Native.POINT reference)
@@ -39,7 +39,7 @@ internal static class DialogPlacement
         };
     }
 
-    /// 当前光标所在的位置，作为“用户正在哪里操作”的参考点。
+    /// The current cursor position, used as the reference point for where the user is working.
     public static Native.POINT CursorPoint()
     {
         return Native.GetCursorPos(out var p) ? p : new Native.POINT(0, 0);

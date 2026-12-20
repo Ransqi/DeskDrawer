@@ -6,10 +6,10 @@ using DeskDrawer.Views;
 
 namespace DeskDrawer.Services;
 
-/// 让文件夹面板稳定停留在“桌面图标之上、普通窗口之下”的层级。
+/// Keeps folder panels steadily on the layer "above the desktop icons and below normal windows".
 ///
-/// 做法参考 Rainmeter：找到承载桌面图标的顶层窗口（SHELLDLL_DefView 所在的 Progman 或 WorkerW），
-/// 把面板始终插到它的正上方。无论是点击激活、Win+D 还是点击桌面，都不会把面板顶到其它窗口之上或压到桌面之下。
+/// The approach follows Rainmeter: find the top-level window that hosts the desktop icons (the Progman or WorkerW that contains SHELLDLL_DefView),
+/// and always insert the panels directly above it. Whether by click activation, Win+D, or clicking the desktop, the panels are never pushed above other windows or below the desktop.
 public sealed class DesktopLayer : IDisposable
 {
     private static readonly Lazy<DesktopLayer> LazyInstance = new(() => new DesktopLayer());
@@ -64,7 +64,7 @@ public sealed class DesktopLayer : IDisposable
         }
     }
 
-    /// 桌面图标宿主窗口的句柄；找不到时返回 IntPtr.Zero。
+    /// Handle of the desktop icon host window; returns IntPtr.Zero when it cannot be found.
     public IntPtr Host
     {
         get
@@ -107,7 +107,7 @@ public sealed class DesktopLayer : IDisposable
         return IntPtr.Zero;
     }
 
-    /// 面板应插入到哪个窗口之后（即位于它的下方）：跳过本进程的窗口，取宿主上方第一个外部窗口。
+    /// The window after which a panel should be inserted (i.e., positioned below it): skips this process's windows and takes the first external window above the host.
     public IntPtr ComputeInsertAfter()
     {
         var host = Host;
@@ -128,7 +128,7 @@ public sealed class DesktopLayer : IDisposable
         return w;
     }
 
-    /// 把面板放到桌面层。必须在窗口已创建之后调用。
+    /// Puts a panel on the desktop layer. Must be called after the window has been created.
     public void Place(FolderWindow window)
     {
         if (window.Handle == IntPtr.Zero)
@@ -139,7 +139,7 @@ public sealed class DesktopLayer : IDisposable
             Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER);
     }
 
-    /// 检查所有可见面板是否仍紧贴在宿主上方，不是就整体复位。
+    /// Checks whether all visible panels are still directly above the host and resets them all if not.
     public void EnsureLayer()
     {
         var host = Host;
@@ -175,7 +175,7 @@ public sealed class DesktopLayer : IDisposable
         }
     }
 
-    /// 从 z 序顶端数下来的序号，越小越靠上。
+    /// Index counted from the top of the z-order; the smaller, the higher.
     private static int ZOrderRank(IntPtr hwnd)
     {
         var rank = 0;

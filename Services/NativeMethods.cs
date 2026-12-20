@@ -162,7 +162,7 @@ public static class Native
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
-    /// 窗口的类名；失败时返回空字符串。
+    /// The class name of the window; returns an empty string on failure.
     public static string GetClassNameOf(IntPtr hWnd)
     {
         var sb = new StringBuilder(64);
@@ -274,7 +274,7 @@ public static class Native
         return (GetWindowLongPtr(hWnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
     }
 
-    /// 去掉任务栏按钮并改为工具窗口（不进 Alt-Tab），同时避免 WPF 创建隐藏 owner 影响层级控制。
+    /// Removes the taskbar button and turns the window into a tool window (kept out of Alt-Tab), while preventing WPF from creating a hidden owner that would interfere with z-order control.
     public static void MakeToolWindow(IntPtr hWnd)
     {
         var ex = GetWindowLongPtr(hWnd, GWL_EXSTYLE) | WS_EX_TOOLWINDOW;

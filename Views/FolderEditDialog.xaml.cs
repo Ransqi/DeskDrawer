@@ -8,7 +8,7 @@ using Microsoft.Win32;
 
 namespace DeskDrawer.Views;
 
-/// 新建文件夹 / 修改文件夹设置的对话框。
+/// Dialog for creating a folder / editing a folder's settings.
 public partial class FolderEditDialog : Window
 {
     private readonly bool _editing;

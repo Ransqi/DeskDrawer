@@ -5,7 +5,7 @@ using System.Windows.Interop;
 
 namespace DeskDrawer.Services;
 
-/// 给普通窗口加深色标题栏（DWM 层的属性，Win10 1809+ 生效；老版本属性号不同，失败就忽略）。
+/// Gives a normal window a dark title bar (a DWM-level attribute, effective on Win10 1809+; older versions use a different attribute number, so failures are ignored).
 public static class WindowTheme
 {
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20; // Win10 1809 早期版本是 19
@@ -14,7 +14,7 @@ public static class WindowTheme
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
-    /// 窗口构造后调用一次：创建句柄时按当前主题设置标题栏颜色；主题变化时跟着更新。
+    /// Called once after the window is constructed: sets the title bar color according to the current theme when the handle is created, and updates it when the theme changes.
     public static void ApplyTitleBar(Window window)
     {
         window.SourceInitialized += (_, _) => SetTitleBar(window);

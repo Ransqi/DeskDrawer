@@ -11,7 +11,7 @@ using System.Windows.Threading;
 
 namespace DeskDrawer.Services;
 
-/// 从系统图像列表取出外壳图标（快捷方式会显示目标的图标）。
+/// Extracts shell icons from the system image list (shortcuts show the icon of their target).
 public static class IconService
 {
     private const int SHIL_EXTRALARGE = 2;   // 48px
@@ -22,7 +22,7 @@ public static class IconService
     private static readonly SemaphoreSlim Gate = new(2);
     private static IntPtr _list48, _list256;
 
-    /// 在 UI 线程（STA）上预先取好系统图像列表，之后后台线程直接复用。
+    /// Pre-fetches the system image list on the UI thread (STA) so that background threads can reuse it directly afterwards.
     public static void Initialize()
     {
         GetImageList(SHIL_EXTRALARGE);

@@ -13,7 +13,7 @@ public partial class InputDialog : Window
 
     public string Value => TxtValue.Text.Trim();
 
-    /// 返回输入的内容；取消时返回 null。reference 用来决定对话框在哪台显示器上居中。
+    /// Returns the entered text, or null when cancelled. reference decides which monitor the dialog is centered on.
     public static string? Show(string title, string prompt, string initial, DeskDrawer.Services.Native.POINT reference)
     {
         var dialog = new InputDialog { Title = title };

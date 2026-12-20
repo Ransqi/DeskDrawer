@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 
 namespace DeskDrawer.Services;
 
-/// 通过 SHFileOperation 执行移动/复制/删除，沿用系统的进度条、重名确认和回收站。
+/// Performs move/copy/delete through SHFileOperation, reusing the system progress dialog, duplicate-name confirmation, and Recycle Bin.
 public static class FileOperations
 {
     private const uint FO_MOVE = 1;
@@ -35,7 +35,7 @@ public static class FileOperations
         return Run(owner, FO_COPY, paths, new[] { destDir }, FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR);
     }
 
-    /// 返回 false 表示用户在系统对话框里取消了操作。
+    /// Returns false if the user cancelled the operation in a system dialog.
     private static bool Run(IntPtr owner, uint func, IEnumerable<string> from, string[]? to, ushort flags)
     {
         var op = new Native.SHFILEOPSTRUCT

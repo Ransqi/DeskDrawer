@@ -20,7 +20,7 @@ using DeskDrawer.Services;
 
 namespace DeskDrawer.Views;
 
-/// 桌面上的一个文件夹面板。窗口本身无边框、分层透明，停留在桌面层（见 DesktopLayer）。
+/// A folder panel on the desktop. The window itself is borderless and layered transparent, and stays on the desktop layer (see DesktopLayer).
 public partial class FolderWindow : Window, INotifyPropertyChanged
 {
     // 与 XAML 保持一致：ListBox 边距 6/0/8/6 加 1px 边框 = 16，四周阴影边距 10×2 = 20；
@@ -92,10 +92,10 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     public double LabelWidth => _cfg.IconSize + 20;
 
-    /// 生效的拖入方式：文件夹没有单独设置时跟随全局默认。
+    /// The drag-in action in effect: falls back to the global default when the folder has no setting of its own.
     public DropAction DropInAction => _cfg.DropInAction ?? App.Host.Settings.DefaultDropAction;
 
-    /// 生效的拖出方式：文件夹没有单独设置时跟随全局默认。
+    /// The drag-out action in effect: falls back to the global default when the folder has no setting of its own.
     public DropAction DragOutAction => _cfg.DragOutAction ?? App.Host.Settings.DefaultDragOutAction;
 
     private double Scale => _hwnd == IntPtr.Zero ? 1.0 : Native.GetDpiForWindow(_hwnd) / 96.0;
@@ -245,7 +245,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         return ((int)Math.Ceiling((PadWidth + TileWidth) * s), (int)Math.Ceiling((PadHeight + TileHeight) * s));
     }
 
-    /// 配置变化后刷新外观（名称、图标大小、显示模式、背景透明度、折叠状态）。
+    /// Refreshes the appearance after the configuration changes (name, icon size, display mode, background opacity, collapsed state).
     public void ApplyConfig()
     {
         Title = _cfg.Name;
@@ -288,7 +288,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         UpdatePreview();
     }
 
-    /// 在设置里改了名称或目录之后调用。
+    /// Called after the name or directory has been changed in the settings.
     public void ReloadFromConfig()
     {
         ApplyConfig();
@@ -297,10 +297,10 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         ApplyBounds();
     }
 
-    /// 重新读取目录内容（例如“显示隐藏文件”的设置变了）。
+    /// Re-reads the directory contents (for example, when the "show hidden files" setting changes).
     public void ReloadItems() => RefreshItems();
 
-    /// 短暂高亮边框，用来在桌面上找到这个面板。
+    /// Briefly highlights the border to help locate this panel on the desktop.
     public void Flash()
     {
         Chrome.BorderBrush = AccentBrush;
@@ -450,7 +450,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         App.Host.Save();
     }
 
-    /// 把尺寸对齐到整数个图标列/行，拖起来像安卓桌面那样一格一格地“收紧”。
+    /// Aligns the size to a whole number of icon columns/rows, so dragging "tightens" cell by cell like the Android home screen.
     private (int Width, int Height) SnapSize(int width, int height)
     {
         var s = Scale;
@@ -478,7 +478,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         SetCollapsed(!_cfg.IsCollapsed);
     }
 
-    /// 标题栏上的“⋯”按钮：在按钮下方弹出面板菜单。
+    /// The "⋯" button on the title bar: pops up the panel menu below the button.
     private void MoreButton_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
@@ -489,7 +489,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     private void TitleButton_MouseLeave(object sender, MouseEventArgs e) => ((Border)sender).Background = Brushes.Transparent;
 
-    /// 面板中心的屏幕坐标，对话框在它所在的显示器上居中。
+    /// Screen coordinates of the panel's center; dialogs are centered on the monitor that contains it.
     private Native.POINT PanelCenter()
     {
         if (_hwnd != IntPtr.Zero && Native.GetWindowRect(_hwnd, out var r))
@@ -499,7 +499,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         return new Native.POINT(_cfg.X + _cfg.Width / 2, _cfg.Y + _cfg.Height / 2);
     }
 
-    /// 鼠标位置换算成物理像素的屏幕坐标，拖动/缩放全程用像素计算，不受 DPI 影响。
+    /// The mouse position converted to screen coordinates in physical pixels; dragging/resizing is computed in pixels throughout and is unaffected by DPI.
     private Native.POINT MousePx(MouseEventArgs e)
     {
         var p = PointToScreen(e.GetPosition(this));
@@ -609,7 +609,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         _refreshPending = false;
     }
 
-    /// 手势结束后补跑被推迟的刷新；条件仍不满足就留着，等下一次手势结束。
+    /// Runs the deferred refresh after a gesture ends; if the conditions are still not met, it stays pending until the next gesture ends.
     private void RunPendingRefresh()
     {
         if (_refreshPending && !_bandActive && _pressedItem == null && !ItemList.IsMouseCaptureWithin)
@@ -619,7 +619,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         }
     }
 
-    /// 枚举目录；目录不存在时返回 null。在后台线程调用。
+    /// Enumerates the directory; returns null if the directory does not exist. Called on a background thread.
     private static List<ItemEntry>? LoadEntries(string dir, bool showHidden)
     {
         if (!Directory.Exists(dir))
@@ -724,7 +724,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         }
     }
 
-    /// 拖出手势开始时把捕获拿到 ItemList 上；松开或手势取消时归还。
+    /// Takes mouse capture onto the ItemList when a drag-out gesture starts, and gives it back when the mouse is released or the gesture is cancelled.
     private void TakeDragCapture()
     {
         if (_closed || _bandActive || Mouse.LeftButton != MouseButtonState.Pressed)
@@ -757,7 +757,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         RunPendingRefresh();
     }
 
-    /// 框选期间鼠标捕获被系统抢走（例如弹出了其它窗口）→ 结束框选。
+    /// Mouse capture is taken away by the system during a band-select (for example, another window pops up) -> ends the band-select.
     private void ItemList_LostMouseCapture(object sender, MouseEventArgs e)
     {
         EndBand(releaseCapture: false);
@@ -855,7 +855,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     private static bool IsKeyDown(int vk) => (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
 
-    /// 光标处是否是资源管理器或桌面的文件视图（沿父窗口找 SHELLDLL_DefView；拖回自己面板上的不算）。
+    /// Whether the cursor is over a file view of File Explorer or the desktop (walks up the parent windows looking for SHELLDLL_DefView; dragging back onto its own panel does not count).
     private static bool DroppedOnShellFileView()
     {
         if (!Native.GetCursorPos(out var pt))
@@ -1220,7 +1220,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         return menu;
     }
 
-    /// 打开所有选中项；超过 10 个先确认一次，避免误触把一堆窗口弹出来。
+    /// Opens all selected items; asks for confirmation first when there are more than 10, to avoid a mis-click popping up a pile of windows.
     private void OpenItems(IReadOnlyList<ItemEntry> items)
     {
         if (items.Count == 0)
@@ -1242,7 +1242,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         }
     }
 
-    /// 所有选中项一起删除（一次 shell 操作传全部路径，可从回收站恢复）。
+    /// Deletes all selected items together (passes all paths in a single shell operation, so they can be restored from the Recycle Bin).
     private void DeleteItems(IReadOnlyList<ItemEntry> items)
     {
         if (items.Count == 0)
@@ -1369,9 +1369,9 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         return DropInAction;
     }
 
-    /// 把期望的动作限制在数据源允许的效果范围内：想要的效果被允许就用它（Ask 按 Copy 算），
-    /// 否则按 Copy → Move → Link 取第一个允许的；都不允许返回 None，
-    /// 这样数据源只允许某一种效果时目标会顺着它。
+    /// Restricts the desired action to the effects allowed by the data source: uses the desired effect if it is allowed (Ask counts as Copy),
+    /// otherwise takes the first allowed one in the order Copy -> Move -> Link; returns None if none are allowed,
+    /// so that when the data source allows only one effect the target goes along with it.
     private static DragDropEffects EffectFor(DragDropEffects allowed, DropAction action)
     {
         bool Has(DragDropEffects effect) => (allowed & effect) != 0;
@@ -1480,7 +1480,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         }
     }
 
-    /// 真正执行拖入动作；菜单选择后和右键菜单请求（阶段 5）都会用到。
+    /// Actually performs the drag-in action; used both after a menu choice and by the context menu request (stage 5).
     public void PerformDropAction(DropAction action, string[] paths, string? url)
     {
         var dir = _cfg.Directory;
@@ -1518,7 +1518,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         }
     }
 
-    /// “每次询问”的弹出菜单：让用户选择这次拖入做什么。右键菜单请求（阶段 5）也复用。
+    /// The pop-up menu for "Ask": lets the user choose what this drag-in does. Also reused by the context menu request (stage 5).
     public void ShowDropActionMenu(string[] paths, string? url)
     {
         if (!Directory.Exists(_cfg.Directory))
@@ -1584,7 +1584,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         _ctTimer.Interval = inside ? TimeSpan.FromMilliseconds(20) : TimeSpan.FromMilliseconds(100);
     }
 
-    /// 窗口坐标（DIP）处是否落在可交互元素上：图标、标题栏、按钮、滚动条、缩放手柄。
+    /// Whether a point in window coordinates (DIP) lands on an interactive element: an icon, the title bar, a button, a scrollbar, or a resize handle.
     private bool IsInteractiveAt(Point point)
     {
         var hit = false;

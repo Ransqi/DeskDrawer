@@ -3,7 +3,7 @@ using System.Windows.Media.Imaging;
 
 namespace DeskDrawer.Models;
 
-/// 面板里的一个条目（文件、文件夹或快捷方式）。
+/// An entry in a panel (a file, folder, or shortcut).
 public sealed class ItemEntry : INotifyPropertyChanged
 {
     public ItemEntry(string fullPath, string displayName, bool isDirectory, bool isShortcut, bool isUrl, long lastWriteTick)

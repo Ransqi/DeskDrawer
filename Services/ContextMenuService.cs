@@ -5,23 +5,23 @@ using Microsoft.Win32;
 
 namespace DeskDrawer.Services;
 
-/// 把“桌面抽屉”写进资源管理器的右键菜单（全部写 HKCU，不需要管理员权限）。
+/// Writes "DeskDrawer" into the File Explorer context menu (everything goes under HKCU; no administrator rights required).
 ///
-/// 两个入口：
-///   AllFilesystemObjects\shell\DeskDrawer       → 右键文件 / 文件夹 / 桌面图标
-///   Directory\Background\shell\DeskDrawer       → 右键文件夹空白处 / 桌面空白处
-/// 主键 SubCommands = 空字符串表示级联菜单，子命令在各自的 shell\<动词>\command 里。
+/// Two entry points:
+///   AllFilesystemObjects\shell\DeskDrawer       -> right-click on a file / folder / desktop icon
+///   Directory\Background\shell\DeskDrawer       -> right-click on empty space inside a folder / on the desktop
+/// SubCommands = empty string on the main key denotes a cascading submenu; the sub-commands live in their own shell\<verb>\command keys.
 ///
-/// Windows 10 上直接可见；Windows 11 的新版右键菜单要点“显示更多选项”才能看到，是系统限制。
+/// Visible directly on Windows 10; on Windows 11's new context menu it only appears after clicking "Show more options", which is a system limitation.
 public static class ContextMenuService
 {
     private const string FilesKey = @"Software\Classes\AllFilesystemObjects\shell\DeskDrawer";
     private const string BackgroundKey = @"Software\Classes\Directory\Background\shell\DeskDrawer";
 
-    /// 上次写入的内容签名，没变化就不动注册表。
+    /// Signature of what was written last time; the registry is left untouched when it has not changed.
     private static string _signature = "\0init";
 
-    /// 开关打开时按当前文件夹写入/重建两个键；关闭时删除。失败只记日志。
+    /// When the switch is on, writes/rebuilds both keys according to the current folders; deletes them when it is off. Failures are only logged.
     public static void Apply(AppSettings settings, IReadOnlyList<FolderConfig> folders, string exePath)
     {
         var signature = ComputeSignature(settings, folders, exePath);
@@ -48,7 +48,7 @@ public static class ContextMenuService
         }
     }
 
-    /// 卸载清理：删除两个键，不碰其它注册表内容。
+    /// Uninstall cleanup: deletes both keys and touches nothing else in the registry.
     public static void Remove()
     {
         try
@@ -141,7 +141,7 @@ public static class ContextMenuService
         }
     }
 
-    /// 文件右键里的动词文字，跟随该文件夹生效的拖入方式。
+    /// The verb text in the file context menu; follows the drag-in action in effect for that folder.
     private static string VerbText(DropAction action, string name) => action switch
     {
         DropAction.Move => $"移动到「{name}」",

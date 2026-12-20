@@ -5,27 +5,27 @@ using Microsoft.Win32;
 
 namespace DeskDrawer.Services;
 
-/// 应用主题的切换：替换 Application.Resources 里的主题颜色字典（Themes/Light.xaml 或 Dark.xaml）。
-/// 控件样式（Controls.xaml）里全部用 DynamicResource 引用 Theme.* 键，字典一换整个界面跟着变色。
+/// Switching of the app theme: replaces the theme color dictionary in Application.Resources (Themes/Light.xaml or Dark.xaml).
+/// The control styles (Controls.xaml) reference the Theme.* keys through DynamicResource, so the whole UI recolors as soon as the dictionary is swapped.
 public static class ThemeService
 {
     private const string PersonalizeKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
     private static ResourceDictionary? _themeDictionary;
 
-    /// 当前设置的主题（跟随系统 / 浅色 / 深色）。
+    /// The currently configured theme (follow system / light / dark).
     public static AppTheme Current { get; private set; } = AppTheme.System;
 
-    /// 实际生效的是不是深色（跟随系统时由注册表决定）。
+    /// Whether dark is actually in effect (decided by the registry when set to follow system).
     public static bool IsDark { get; private set; }
 
-    /// 系统主题变化时是否需要重新应用（只有“跟随系统”时才响应）。
+    /// Whether the theme needs to be reapplied when the system theme changes (only responds when set to "follow system").
     public static bool FollowingSystem => Current == AppTheme.System;
 
-    /// 实际深浅状态发生变化时触发（窗口用它重新应用深色标题栏）。
+    /// Raised when the actual light/dark state changes (windows use it to reapply the dark title bar).
     public static event Action? ThemeChanged;
 
-    /// 按设置应用主题；App 启动和用户切换主题时调用。
+    /// Applies the theme according to the settings; called at app startup and when the user switches the theme.
     public static void Apply(AppTheme theme)
     {
         Current = theme;
@@ -43,7 +43,7 @@ public static class ThemeService
         }
     }
 
-    /// 收到 WM_SETTINGCHANGE (ImmersiveColorSet) 后调用；只在“跟随系统”时重新读取系统设置。
+    /// Called after WM_SETTINGCHANGE (ImmersiveColorSet) is received; re-reads the system setting only when set to "follow system".
     public static void OnSystemSettingChanged()
     {
         if (FollowingSystem)
@@ -52,7 +52,7 @@ public static class ThemeService
         }
     }
 
-    /// 读系统的“应用模式”偏好：AppsUseLightTheme = 0 表示深色。
+    /// Reads the system "app mode" preference: AppsUseLightTheme = 0 means dark.
     private static bool SystemPrefersDark()
     {
         try

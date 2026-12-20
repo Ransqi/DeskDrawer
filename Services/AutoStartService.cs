@@ -2,13 +2,13 @@ using System;
 
 namespace DeskDrawer.Services;
 
-/// 开机自启：写入当前用户的 Run 注册表项，不需要管理员权限。
+/// Autostart: writes the current user's Run registry entry; no administrator rights required.
 public static class AutoStartService
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string ValueName = "DeskDrawer";
 
-    /// 改名前的注册表值名，启动时顺手清理，避免留下指向旧 exe 的死项。
+    /// The registry value name from before the rename; cleaned up along the way at startup to avoid leaving a dead entry pointing to the old exe.
     private const string LegacyValueName = "DesktopFolders";
 
     private static string Command => "\"" + Environment.ProcessPath + "\"";
@@ -49,7 +49,7 @@ public static class AutoStartService
             }
         }
 
-        /// 卸载清理：启动项指向当前 exe 时删除它（指向别的程序时不动）。
+        /// Uninstall cleanup: deletes the autostart entry if it points to the current exe (leaves it alone if it points to another program).
         public static void RemoveIfPointingToCurrentExe()
         {
             try

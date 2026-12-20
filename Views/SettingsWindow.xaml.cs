@@ -48,14 +48,14 @@ public partial class SettingsWindow : Window
         ChkHidden.IsChecked = Settings.ShowHiddenFiles;
     }
 
-    /// 刷新文件夹列表（新建、移除或别处改了设置之后调用）。
+    /// Refreshes the folder list (called after a folder is created, removed, or has its settings changed elsewhere).
     public void RefreshList()
     {
         FolderList.ItemsSource = null;
         FolderList.ItemsSource = App.Host.Config.Config.Folders.ToList();
     }
 
-    /// 设置窗口开着时主题变了（用户切换，或系统切换），刷新列表展示的颜色之外的动态部分。
+    /// The theme changed while the settings window is open (switched by the user or by the system); refreshes the dynamic parts other than the colors shown by the list.
     public void OnThemeChanged() => RefreshList();
 
     private void ChkStartup_Click(object sender, RoutedEventArgs e)

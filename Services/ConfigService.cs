@@ -11,7 +11,7 @@ using DeskDrawer.Models;
 
 namespace DeskDrawer.Services;
 
-/// 配置的读写与保存调度。数据目录的确定顺序：--data-dir 参数 > exe 旁的 config.json（便携模式）> %APPDATA%\DeskDrawer。
+/// Config reading, writing, and save scheduling. The data directory is determined in this order: --data-dir argument > config.json next to the exe (portable mode) > %APPDATA%\DeskDrawer.
 public sealed class ConfigService
 {
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -86,7 +86,7 @@ public sealed class ConfigService
         return dataDir;
     }
 
-    /// 数据目录对应的单实例标识，同一数据目录只允许一个实例。
+    /// The single-instance identifier for the data directory; only one instance is allowed per data directory.
     public static string InstanceKey(string dataDir)
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(dataDir.TrimEnd('\\', '/').ToUpperInvariant()));
@@ -153,7 +153,7 @@ public sealed class ConfigService
         }
     }
 
-    /// 合并 500ms 内的连续修改后再落盘。
+    /// Debounces consecutive changes within 500ms before writing to disk.
     public void SaveDebounced()
     {
         _saveTimer.Stop();

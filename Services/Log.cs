@@ -4,7 +4,7 @@ using System.Text;
 
 namespace DeskDrawer.Services;
 
-/// 简单的文件日志，位于数据目录下的 log.txt。
+/// Simple file log located at log.txt under the data directory.
 public static class Log
 {
     private const long MaxBytes = 1024 * 1024;

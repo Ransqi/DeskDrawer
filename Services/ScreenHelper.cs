@@ -26,7 +26,7 @@ internal static class ScreenHelper
         return Native.GetDpiForMonitorSafe(monitor) / 96.0;
     }
 
-    /// 把矩形收进离它最近的显示器工作区：位置不越界，尺寸不超过工作区。
+    /// Fits a rectangle into the work area of the nearest monitor: the position stays in bounds and the size does not exceed the work area.
     public static void ClampToScreens(ref Native.RECT r)
     {
         var center = new Native.POINT(r.Left + r.Width / 2, r.Top + r.Height / 2);

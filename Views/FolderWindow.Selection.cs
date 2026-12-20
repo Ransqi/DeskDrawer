@@ -13,8 +13,8 @@ using DeskDrawer.Services;
 
 namespace DeskDrawer.Views;
 
-/// FolderWindow 的框选多选部分：在 ItemList 的空白处按下并拖动，画出一个选框，
-/// 与之相交的条目全部选中；按住 Ctrl 则把命中项追加到已有选择后面。
+/// Band-select multi-selection part of FolderWindow: press and drag on the blank area of the ItemList to draw a selection rectangle,
+/// and every entry intersecting it gets selected; with Ctrl held, the hit entries are appended to the existing selection.
 public partial class FolderWindow
 {
     private bool _bandActive;
@@ -27,11 +27,11 @@ public partial class FolderWindow
     private readonly DispatcherTimer _bandAutoScroll;
     private ScrollViewer? _listScroll;
 
-    /// 当前选中的全部条目（单选模式下就是那一条）。
+    /// All currently selected entries (in single-selection mode, just that one entry).
     private List<ItemEntry> SelectedEntries() =>
         ItemList.SelectedItems?.Cast<ItemEntry>().ToList() ?? new List<ItemEntry>();
 
-    /// 拖出时要带的文件 = 选中集合；集合为空时退回按下处那一条。
+    /// The files to carry on drag-out = the selected set; falls back to the entry at the press point when the set is empty.
     private List<ItemEntry> DragOutEntries(ItemEntry pressed)
     {
         var selected = SelectedEntries();
@@ -40,7 +40,7 @@ public partial class FolderWindow
 
     // ---------------------------------------------------------------- 开始 / 结束
 
-    /// 空白处按下 → 开始框选；返回 false 表示交给 ListBox 自己处理（点在条目、滚动条或丢失面板上）。
+    /// A press on the blank area -> starts a band-select; returns false to hand it over to the ListBox itself (the press is on an entry, a scrollbar, or the missing-panel placeholder).
     private bool TryBeginBand(MouseButtonEventArgs e)
     {
         if (e.ClickCount >= 2 || MissingPanel.Visibility == Visibility.Visible)
@@ -64,8 +64,8 @@ public partial class FolderWindow
         return true;
     }
 
-    /// 鼠标抬起时结束框选；空白处单击（没拖出框）按语义清空或保留选择。
-    /// 抬起事件标记为已处理：否则会冒泡给 ListBox，把选择重置成释放点下的那一个条目。
+    /// Ends the band-select when the mouse button is released; a click on the blank area (no rectangle dragged out) clears or keeps the selection depending on the semantics.
+    /// The release event is marked as handled: otherwise it would bubble to the ListBox and reset the selection to the single entry under the release point.
     private void FinishBand(MouseButtonEventArgs e)
     {
         if (!_bandActive)
@@ -81,7 +81,7 @@ public partial class FolderWindow
         e.Handled = true;
     }
 
-    /// 结束框选状态，移除选框。
+    /// Ends the band-select state and removes the selection rectangle.
     private void EndBand(bool releaseCapture)
     {
         if (!_bandActive)
@@ -126,7 +126,7 @@ public partial class FolderWindow
         _bandAutoScroll.IsEnabled = local.Y < 28 || local.Y > ItemList.ActualHeight - 28;
     }
 
-    /// 按当前鼠标位置重画选框并重算命中集合。pos 是 BandLayer 坐标。
+    /// Redraws the selection rectangle at the current mouse position and recomputes the hit set. pos is in BandLayer coordinates.
     private void RecomputeBand(Point pos)
     {
         var width = Math.Max(0, BandLayer.ActualWidth);
@@ -157,7 +157,7 @@ public partial class FolderWindow
         ApplyBandSelection(new Rect(x1, y1, x2 - x1, y2 - y1));
     }
 
-    /// 选框与每个条目的矩形求交，更新选择；命中集合没变化时不重复设置。
+    /// Intersects the selection rectangle with each entry's rectangle and updates the selection; does not set it again when the hit set is unchanged.
     private void ApplyBandSelection(Rect band)
     {
         var hits = new List<ItemEntry>();
@@ -188,7 +188,7 @@ public partial class FolderWindow
         ReplaceSelection(selection);
     }
 
-    /// 用给定集合替换当前选择（保持原有顺序之外不影响别的状态）。
+    /// Replaces the current selection with the given set (keeps the original order and otherwise affects no other state).
     private void ReplaceSelection(IReadOnlyList<ItemEntry> items)
     {
         ItemList.SelectedItems.Clear();
@@ -231,7 +231,7 @@ public partial class FolderWindow
         RecomputeBand(_bandLastPos);
     }
 
-    /// 真实光标位置换算到指定元素的坐标；换算失败时返回 Point(0,0)。
+    /// Converts the real cursor position to the coordinates of the specified element; returns Point(0,0) if the conversion fails.
     private Point CursorIn(UIElement element)
     {
         try
@@ -266,7 +266,7 @@ public partial class FolderWindow
         return null;
     }
 
-    /// 命中点是否在滚动条（或滑块）上。
+    /// Whether the hit point is on the scrollbar (or its thumb).
     private static bool IsOverScrollBar(DependencyObject? source)
     {
         var node = source;

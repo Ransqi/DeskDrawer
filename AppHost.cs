@@ -12,7 +12,7 @@ using DeskDrawer.Views;
 
 namespace DeskDrawer
 {
-    /// 应用级的协调者：启动流程、单实例、请求队列、面板与设置窗口的创建。
+    /// Application-level coordinator: startup flow, single instance, request queue, and creation of panels and the settings window.
     public sealed class AppHost
     {
         public ConfigService Config { get; private set; } = null!;
@@ -157,7 +157,7 @@ namespace DeskDrawer
 
         private static string ExePath => Environment.ProcessPath ?? "";
 
-        /// 解析命令行参数；顺序任意，认识的都收进请求列表。
+        /// Parses command-line arguments; the order is arbitrary, and every argument that is recognized goes into the request list.
         private static List<AppRequest> ParseArgs(string[] args, out bool? autostart, out bool cleanup)
         {
             autostart = null;
@@ -238,8 +238,8 @@ namespace DeskDrawer
             return requests;
         }
 
-        /// 收到请求信号后不马上处理：600ms 内没有新请求再执行，把一批请求（资源管理器多选
-        /// 会对每个文件各启动一次本程序）合并成一次操作。
+        /// Waits up to 600ms after a request signal for more requests, merging a batch (multi-select
+        /// in File Explorer launches the app once per file) into a single operation.
         private void ScheduleProcessQueue()
         {
             if (_queueTimer == null)
@@ -385,7 +385,7 @@ namespace DeskDrawer
         private FolderConfig? FindFolder(string? id) =>
             id == null ? null : Config.Config.Folders.FirstOrDefault(f => f.Id == id);
 
-        /// 让 --exit 的调用方（卸载程序）等到主实例真正退出。
+        /// Lets the caller of --exit (the uninstaller) wait until the main instance has actually exited.
         private static void WaitForMainInstanceExit()
         {
             try
@@ -472,7 +472,7 @@ namespace DeskDrawer
 
         public FolderWindow? Find(FolderConfig cfg) => Folders.FirstOrDefault(w => w.Config == cfg);
 
-        /// 移除面板，不删除目录里的文件。
+        /// Removes the panel without deleting the files in its directory.
         public void RemoveFolder(FolderConfig cfg)
         {
             Config.Config.Folders.Remove(cfg);
@@ -503,7 +503,7 @@ namespace DeskDrawer
             Config.SaveDebounced();
         }
 
-        /// 在设置里改了名称或目录后应用。
+        /// Applies after the name or directory has been changed in the settings.
         public void ApplyFolderEdit(FolderConfig cfg)
         {
             Find(cfg)?.ReloadFromConfig();
@@ -524,10 +524,10 @@ namespace DeskDrawer
             }
         }
 
-        /// 设置窗口开着时刷新它的文件夹列表（文件夹的设置在别处改了之后调用）。
+        /// Refreshes the settings window's folder list when it is open (called after a folder's settings were changed elsewhere).
         public void RefreshSettingsList() => _settings?.RefreshList();
 
-        /// 托盘和设置里的“添加到右键菜单”开关统一走这里。
+        /// The "Add to context menu" switches in the tray and in the settings both go through here.
         public void SetContextMenuEnabled(bool enabled)
         {
             if (Settings.AddToContextMenu == enabled)
@@ -539,7 +539,7 @@ namespace DeskDrawer
             Config.SaveDebounced();
         }
 
-        /// “添加到右键菜单”开关或文件夹内容变化后应用：写入或删除注册表键，失败只记日志。
+        /// Applies after the "Add to context menu" switch or the folders change: writes or deletes the registry keys; failures are only logged.
         public void ApplyContextMenuSetting()
         {
             ContextMenuService.Apply(Settings, Config.Config.Folders, ExePath);
