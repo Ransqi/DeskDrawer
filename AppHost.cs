@@ -210,9 +210,6 @@ namespace DeskDrawer
                     case "--new-folder":
                         requests.Add(new AppRequest { Type = "newFolder" });
                         break;
-                    case "--new-drawer":
-                        requests.Add(new AppRequest { Type = "newDrawer" });
-                        break;
                     case "--toggle-panels":
                         requests.Add(new AppRequest { Type = "togglePanels" });
                         break;
@@ -365,9 +362,6 @@ namespace DeskDrawer
                 case "newFolder":
                     NewFolderDialog();
                     break;
-                case "newDrawer":
-                    CreateDrawerDirect();
-                    break;
                 case "togglePanels":
                     TogglePanels();
                     break;
@@ -466,36 +460,6 @@ namespace DeskDrawer
                 IconSize = Settings.DefaultIconSize,
                 Mode = Settings.DefaultDisplayMode,
             };
-        }
-
-        /// Creates a drawer immediately with the default name and directory, without showing a dialog (context menu entry).
-        public void CreateDrawerDirect()
-        {
-            // 名称和目录都用默认值；撞了已有抽屉或已有目录就追加序号
-            var name = "新建抽屉";
-            for (var i = 2; Directory.Exists(Path.Combine(Settings.DefaultRoot, name)) || Config.Config.Folders.Any(f => f.Name == name); i++)
-            {
-                name = "新建抽屉" + i;
-            }
-            var cfg = NewFolderConfig(name, Path.Combine(Settings.DefaultRoot, name));
-            try
-            {
-                Directory.CreateDirectory(cfg.Directory);
-            }
-            catch (Exception ex)
-            {
-                Log.Error("创建目录失败: " + cfg.Directory, ex);
-                MessageBox.Show("创建目录失败：" + ex.Message, "桌面抽屉", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-            // 面板整体隐藏时先亮出来，否则新建的抽屉看不到
-            if (!Settings.PanelsVisible)
-            {
-                TogglePanels();
-            }
-            Config.Config.Folders.Add(cfg);
-            CreateFolder(cfg);
-            Config.SaveDebounced();
         }
 
         public FolderWindow CreateFolder(FolderConfig cfg)

@@ -7,27 +7,48 @@ namespace DeskDrawer.Services;
 
 /// Writes "DeskDrawer" into the File Explorer context menu (everything goes under HKCU; no administrator rights required).
 ///
-/// Two entry points:
-///   AllFilesystemObjects\shell\DeskDrawer       -> right-click on a file / folder / desktop icon
-///   Directory\Background\shell\DeskDrawer       -> right-click on empty space inside a folder / on the desktop
+/// Four independent roots, so each right-click target gets its own entries:
+///   *\shell\DeskDrawer                      -> right-click on a file / desktop icon
+///   Directory\shell\DeskDrawer              -> right-click on a folder
+///   Directory\Background\shell\DeskDrawer   -> right-click on the blank area inside a folder
+///   DesktopBackground\shell\DeskDrawer      -> right-click on the blank area of the desktop
+/// Windows merges DesktopBackground and Directory\Background for the desktop and keeps the DesktopBackground
+/// verb when the same verb key name exists under both, so the desktop only shows its own entry.
 ///
 /// Cascading submenu layout (the documented pattern, verified on Windows 10):
 ///   <root>                                   MUIVerb = display text, ExtendedSubCommandsKey = path to itself
 ///     shell\<verb>\command                   the actual commands, enumerated from here
 /// The root key's (Default) value must stay UNSET — writing one (even an empty string) makes Explorer
 /// treat the container as a verb without a command and hide the whole entry.
+/// Verb key names start with a letter (a_, b_, …) so the submenu lists them in that order.
 ///
 /// Visible directly on Windows 10; on Windows 11's new context menu it only appears after clicking "Show more options", which is a system limitation.
 public static class ContextMenuService
 {
-    private const string FilesKey = @"Software\Classes\AllFilesystemObjects\shell\DeskDrawer";
-    private const string BackgroundKey = @"Software\Classes\Directory\Background\shell\DeskDrawer";
     private const string ClassesPrefix = @"Software\Classes\";
+    private const string FilesKey = @"Software\Classes\*\shell\DeskDrawer";
+    private const string FoldersKey = @"Software\Classes\Directory\shell\DeskDrawer";
+    private const string FolderBackgroundKey = @"Software\Classes\Directory\Background\shell\DeskDrawer";
+    private const string DesktopKey = @"Software\Classes\DesktopBackground\shell\DeskDrawer";
+
+    /// Written by versions up to 1.1.0, when files and folders shared one entry; deleted on upgrade and on uninstall.
+    private const string LegacyKey = @"Software\Classes\AllFilesystemObjects\shell\DeskDrawer";
+
+    private static readonly string[] AllKeys = { FilesKey, FoldersKey, FolderBackgroundKey, DesktopKey, LegacyKey };
 
     /// Signature of what was written last time; the registry is left untouched when it has not changed.
     private static string _signature = "\0init";
 
-    /// When the switch is on, writes/rebuilds both keys according to the current folders; deletes them when it is off. Failures are only logged.
+    /// The right-click target a root is written for; decides which entries it gets.
+    private enum MenuKind
+    {
+        File,
+        Folder,
+        FolderBackground,
+        Desktop,
+    }
+
+    /// When the switch is on, writes/rebuilds all four roots according to the current folders; deletes them when it is off. Failures are only logged.
     public static void Apply(AppSettings settings, IReadOnlyList<FolderConfig> folders, string exePath)
     {
         var signature = ComputeSignature(settings, folders, exePath);
@@ -39,12 +60,16 @@ public static class ContextMenuService
         {
             if (!settings.AddToContextMenu)
             {
-                DeleteBothRoots();
+                DeleteAllRoots();
             }
             else
             {
-                WriteRoot(FilesKey, exePath, settings, folders, backgroundMode: false);
-                WriteRoot(BackgroundKey, exePath, settings, folders, backgroundMode: true);
+                // 旧版本留下的键一并清掉
+                DeleteTree(LegacyKey);
+                WriteRoot(FilesKey, exePath, settings, folders, MenuKind.File);
+                WriteRoot(FoldersKey, exePath, settings, folders, MenuKind.Folder);
+                WriteRoot(FolderBackgroundKey, exePath, settings, folders, MenuKind.FolderBackground);
+                WriteRoot(DesktopKey, exePath, settings, folders, MenuKind.Desktop);
             }
             _signature = signature;
         }
@@ -54,12 +79,12 @@ public static class ContextMenuService
         }
     }
 
-    /// Uninstall cleanup: deletes both keys and touches nothing else in the registry.
+    /// Uninstall cleanup: deletes all roots (including the legacy one) and touches nothing else in the registry.
     public static void Remove()
     {
         try
         {
-            DeleteBothRoots();
+            DeleteAllRoots();
             _signature = "removed";
         }
         catch (Exception ex)
@@ -78,10 +103,12 @@ public static class ContextMenuService
         return string.Join("\n", parts);
     }
 
-    private static void DeleteBothRoots()
+    private static void DeleteAllRoots()
     {
-        DeleteTree(FilesKey);
-        DeleteTree(BackgroundKey);
+        foreach (var path in AllKeys)
+        {
+            DeleteTree(path);
+        }
     }
 
     private static void DeleteTree(string path)
@@ -90,7 +117,7 @@ public static class ContextMenuService
         Registry.CurrentUser.DeleteSubKeyTree(path, false);
     }
 
-    private static void WriteRoot(string rootPath, string exePath, AppSettings settings, IReadOnlyList<FolderConfig> folders, bool backgroundMode)
+    private static void WriteRoot(string rootPath, string exePath, AppSettings settings, IReadOnlyList<FolderConfig> folders, MenuKind kind)
     {
         // 先整体清掉再重建，被移除的文件夹不会留下旧项
         DeleteTree(rootPath);
@@ -100,56 +127,54 @@ public static class ContextMenuService
             // 容器键不写 (默认) 值，显示文字放 MUIVerb；ExtendedSubCommandsKey 指向自身，让 Explorer 枚举 shell 子键里的动词
             root.SetValue("MUIVerb", "桌面抽屉");
             root.SetValue("Icon", exePath + ",0");
-            root.SetValue("ExtendedSubCommandsKey", rootPath.StartsWith(ClassesPrefix, StringComparison.OrdinalIgnoreCase) ? rootPath[ClassesPrefix.Length..] : rootPath);
+            root.SetValue("ExtendedSubCommandsKey", RelativePath(rootPath));
 
             var shell = root.CreateSubKey("shell");
             using (shell)
             {
-                // 每个文件夹一个动词：文件右键是“添加到”，空白处右键是“打开”
-                foreach (var folder in folders)
+                // 选中了文件 / 文件夹：每个抽屉一项，把它收进这个抽屉
+                if (kind is MenuKind.File or MenuKind.Folder)
                 {
-                    var verb = backgroundMode ? "open_" + folder.Id : "to_" + folder.Id;
-                    using var key = shell.CreateSubKey(verb);
-                    key.SetValue("", backgroundMode
-                        ? $"打开「{folder.Name}」"
-                        : VerbText(folder.DropInAction ?? settings.DefaultDropAction, folder.Name));
-                    key.SetValue("Icon", exePath + ",0");
-                    var command = backgroundMode
-                        ? Command(exePath, "--open", folder.Id)
-                        // %1 = 右键的文件路径；多选时资源管理器会对每个文件各调用一次
-                        : Command(exePath, "--add-to", folder.Id) + " \"%1\"";
-                    using var cmd = key.CreateSubKey("command");
-                    cmd.SetValue("", command);
+                    for (var i = 0; i < folders.Count; i++)
+                    {
+                        var folder = folders[i];
+                        // 键名带序号，子菜单按设置里文件夹列表的顺序显示
+                        using var verb = shell.CreateSubKey($"a{i:D3}_{folder.Id}");
+                        verb.SetValue("", VerbText(folder.DropInAction ?? settings.DefaultDropAction, folder.Name));
+                        verb.SetValue("Icon", exePath + ",0");
+                        // %1 = 右键的路径；多选时资源管理器会对每个文件各调用一次
+                        using var cmd = verb.CreateSubKey("command");
+                        cmd.SetValue("", Command(exePath, "--add-to", folder.Id) + " \"%1\"");
+                    }
                 }
 
-                // 直接创建：不弹对话框，用默认名称和默认目录立即建一个抽屉
-                using var newDrawer = shell.CreateSubKey("newdrawer");
-                newDrawer.SetValue("", "新建桌面抽屉");
-                using var ndCmd = newDrawer.CreateSubKey("command");
-                ndCmd.SetValue("", Command(exePath, "--new-drawer"));
+                // 选中的文件夹用 %1；在文件夹空白处右键时 %V 是所在的文件夹
+                if (kind is MenuKind.Folder or MenuKind.FolderBackground)
+                {
+                    using var addThis = shell.CreateSubKey("b_addthis");
+                    addThis.SetValue("", "将此文件夹放到桌面");
+                    using var atCmd = addThis.CreateSubKey("command");
+                    atCmd.SetValue("", Command(exePath, "--add-folder", kind == MenuKind.Folder ? "%1" : "%V"));
+                }
 
-                using var newFolder = shell.CreateSubKey("newfolder");
-                newFolder.SetValue("", "新建文件夹…");
-                using var nfCmd = newFolder.CreateSubKey("command");
-                nfCmd.SetValue("", Command(exePath, "--new-folder"));
+                // 只有空白处才新建：和选中的文件 / 文件夹没有关系
+                if (kind is MenuKind.FolderBackground or MenuKind.Desktop)
+                {
+                    using var newFolder = shell.CreateSubKey("c_newfolder");
+                    newFolder.SetValue("", "新建文件夹…");
+                    using var nfCmd = newFolder.CreateSubKey("command");
+                    nfCmd.SetValue("", Command(exePath, "--new-folder"));
+                }
 
-                using var toggle = shell.CreateSubKey("toggle");
+                using var toggle = shell.CreateSubKey("d_toggle");
                 toggle.SetValue("", "显示 / 隐藏全部面板");
                 using var tgCmd = toggle.CreateSubKey("command");
                 tgCmd.SetValue("", Command(exePath, "--toggle-panels"));
 
-                using var settingsKey = shell.CreateSubKey("settings");
+                using var settingsKey = shell.CreateSubKey("e_settings");
                 settingsKey.SetValue("", "桌面抽屉设置");
                 using var stCmd = settingsKey.CreateSubKey("command");
                 stCmd.SetValue("", Command(exePath, "--settings"));
-
-                if (backgroundMode)
-                {
-                    using var addThis = shell.CreateSubKey("addthis");
-                    addThis.SetValue("", "将此文件夹放到桌面");
-                    using var atCmd = addThis.CreateSubKey("command");
-                    atCmd.SetValue("", Command(exePath, "--add-folder", "%V"));
-                }
             }
         }
     }
@@ -168,4 +193,8 @@ public static class ContextMenuService
         argument == null
             ? $"\"{exePath}\" {option}"
             : $"\"{exePath}\" {option} \"{argument}\"";
+
+    /// ExtendedSubCommandsKey is relative to Software\Classes.
+    private static string RelativePath(string fullPath) =>
+        fullPath.StartsWith(ClassesPrefix, StringComparison.OrdinalIgnoreCase) ? fullPath[ClassesPrefix.Length..] : fullPath;
 }
