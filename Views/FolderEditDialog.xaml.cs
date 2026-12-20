@@ -12,6 +12,7 @@ namespace DeskDrawer.Views;
 public partial class FolderEditDialog : Window
 {
     private readonly bool _editing;
+    private string _originalDirectory = "";
     private bool _directoryEdited;
     private bool _ready;
 
@@ -46,6 +47,7 @@ public partial class FolderEditDialog : Window
         var dialog = new FolderEditDialog(true) { Title = "文件夹设置" };
         dialog.TxtName.Text = cfg.Name;
         dialog.TxtDir.Text = cfg.Directory;
+        dialog._originalDirectory = cfg.Directory;
         dialog._directoryEdited = true;
         dialog.FinishSetup();
         DialogPlacement.CenterOn(dialog, reference);
@@ -93,15 +95,19 @@ public partial class FolderEditDialog : Window
         }
         else if (!Directory.Exists(DirectoryPath))
         {
-            Hint.Text = "目录不存在，确定后会自动创建。";
+            // 编辑时改了路径 = 给原目录改名（见 AppHost.ApplyFolderEdit）；新建或原目录缺失时才会真正新建目录
+            Hint.Text = _editing && !SameDirectory(DirectoryPath, _originalDirectory)
+                ? "确定后原存储目录将改为此路径（改名/移动），目录里的文件原样保留。"
+                : "目录不存在，确定后会自动创建。";
         }
         else
         {
-            Hint.Text = _editing
-                ? "更改目录只改变面板显示的内容，不会移动磁盘上的文件。"
-                : "将使用这个已有的目录。";
+            Hint.Text = "将使用这个已有的目录。";
         }
     }
+
+    private static bool SameDirectory(string a, string b) =>
+        string.Equals(a?.TrimEnd('\\', '/'), b?.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
 
     private void Browse_Click(object sender, RoutedEventArgs e)
     {

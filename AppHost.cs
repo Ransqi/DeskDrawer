@@ -539,12 +539,40 @@ namespace DeskDrawer
             Config.SaveDebounced();
         }
 
-        /// Applies after the name or directory has been changed in the settings.
-        public void ApplyFolderEdit(FolderConfig cfg)
+        /// Applies an edit from FolderEditDialog: renames the on-disk directory when the path changed
+        /// (so the files stay with the panel), then reloads the panel and saves.
+        /// Returns false when the rename failed; the config is left untouched in that case.
+        public bool ApplyFolderEdit(FolderConfig cfg, string newName, string newDirectory)
         {
+            var oldDirectory = cfg.Directory;
+            if (!SameDirectory(oldDirectory, newDirectory)
+                && Directory.Exists(oldDirectory)
+                && !Directory.Exists(newDirectory))
+            {
+                try
+                {
+                    // 目录路径变了：把原目录整个改名（跨父目录时即为移动），内容原样保留
+                    Directory.Move(oldDirectory, newDirectory);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("目录改名失败: " + oldDirectory + " -> " + newDirectory, ex);
+                    MessageBox.Show("目录改名失败：" + ex.Message, "桌面抽屉", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return false;
+                }
+            }
+            cfg.Name = newName;
+            cfg.Directory = newDirectory;
             Find(cfg)?.ReloadFromConfig();
             Config.SaveDebounced();
+            RefreshSettingsList();
+            return true;
         }
+
+        /// Compares two directory paths ignoring case and trailing separators.
+        private static bool SameDirectory(string a, string b) =>
+            string.Equals(a?.TrimEnd('\\', '/'), b?.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+
         public void ShowSettings()
         {
             if (_settings == null)

@@ -203,10 +203,9 @@ public partial class SettingsWindow : Window
         {
             return;
         }
-        cfg!.Name = dialog.FolderName;
-        cfg.Directory = dialog.DirectoryPath;
-        App.Host.ApplyFolderEdit(cfg);
-        RefreshList();
+        if (App.Host.ApplyFolderEdit(cfg!, dialog.FolderName, dialog.DirectoryPath))
+        {
+            RefreshList();
         }
     }
 

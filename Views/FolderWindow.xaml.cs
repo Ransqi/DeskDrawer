@@ -982,10 +982,11 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     private void EditFolder()
     {
-        if (FolderEditDialog.ShowEdit(_cfg, PanelCenter()) != null)
+        var dialog = FolderEditDialog.ShowEdit(_cfg, PanelCenter());
+        if (dialog != null)
         {
-            ReloadFromConfig();
-            App.Host.Save();
+            // 目录路径变化时由 ApplyFolderEdit 负责把原目录改名
+            App.Host.ApplyFolderEdit(_cfg, dialog.FolderName, dialog.DirectoryPath);
         }
     }
 
