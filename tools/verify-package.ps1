@@ -1,4 +1,4 @@
-﻿﻿# dist 产物的自动化验证（7.3）：便携版启动/退出 + 安装包静默安装/卸载到临时目录。
+﻿# dist 产物的自动化验证（7.3）：便携版启动/退出 + 安装包静默安装/卸载到临时目录。
 # 全程 /S 静默，不弹任何界面；临时目录的 exe 与正在运行的实例互不影响（不同数据目录）。
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
