@@ -10,7 +10,7 @@
 # 每段操作结束后把光标放回原处。
 param(
     [string]$Exe = (Join-Path $PSScriptRoot '..\bin\Debug\net10.0-windows\DeskDrawer.exe'),
-    [string]$Tests = 'zorder,hit,watch,launch,launchfile,delete,collapse,missing,rename,menu,move,resize,multiselect,deskclear,dragout,dragsettings,ctxmenu,arrange,theme,settings,manage,autostart',
+    [string]$Tests = 'zorder,hit,watch,launch,launchfile,delete,collapse,missing,rename,menu,move,resize,snap,multiselect,deskclear,dragout,dragsettings,ctxmenu,arrange,theme,settings,manage,autostart',
     [switch]$KeepRunning
 )
 
@@ -390,6 +390,19 @@ function Drag-Mouse([int]$sx, [int]$sy, [int]$ex, [int]$ey) {
     }
     [void][W]::SendMouse($ex, $ey, [W]::MouseLeftUp)
 }
+# 按下并插值移动到终点但不抬起，调用方检查完按住时的状态后再调 Drag-End
+function Drag-Begin([int]$sx, [int]$sy, [int]$ex, [int]$ey) {
+    [void][W]::SendMouse($sx, $sy, [W]::MouseLeftDown); Start-Sleep -Milliseconds 60
+    for ($i = 1; $i -le 8; $i++) {
+        [void][W]::SendMouse(($sx + [int](($ex - $sx) * $i / 8)), ($sy + [int](($ey - $sy) * $i / 8)), 0)
+        Start-Sleep -Milliseconds 25
+    }
+    Start-Sleep -Milliseconds 300
+}
+function Drag-End([int]$ex, [int]$ey) {
+    [void][W]::SendMouse($ex, $ey, [W]::MouseLeftUp)
+    Start-Sleep -Milliseconds 250
+}
 # 只有指定窗口是前台窗口时才发按键
 function Send-KeyTo([IntPtr]$window, [int]$vk) {
     if ([W]::GetForegroundWindow() -ne $window) {
@@ -557,7 +570,7 @@ function New-TestData {
     $lnk = $shell.CreateShortcut((Join-Path $dirA '计算器.lnk')); $lnk.TargetPath = "$env:SystemRoot\System32\calc.exe"; $lnk.Save()
     $config = [ordered]@{
         version = 1
-        settings = [ordered]@{ runAtStartup = $false; defaultRoot = $DataRoot; defaultDropAction = 'Move'; defaultDragOutAction = 'Copy'; defaultDisplayMode = 'Normal'; defaultIconSize = 48; showHiddenFiles = $false; panelsVisible = $true; theme = 'System'; addToContextMenu = $true; firstRunDone = $true }
+        settings = [ordered]@{ runAtStartup = $false; defaultRoot = $DataRoot; defaultDropAction = 'Move'; defaultDragOutAction = 'Copy'; defaultDisplayMode = 'Normal'; defaultIconSize = 48; showHiddenFiles = $false; panelsVisible = $true; snapAlign = $false; theme = 'System'; addToContextMenu = $true; firstRunDone = $true }
         folders = @(
             [ordered]@{ id = 'a'; name = '测试A'; directory = $dirA; x = 60; y = 60; width = 420; height = 300; isCollapsed = $false; mode = 'Normal'; iconSize = 48; opacity = 0.85 },
             [ordered]@{ id = 'b'; name = '测试B'; directory = $dirB; x = 520; y = 60; width = 420; height = 300; isCollapsed = $false; mode = 'ClickThrough'; iconSize = 48; opacity = 0.85 },
@@ -962,12 +975,239 @@ function Test-Resize {
     $r2 = Rect-Of $a
     Info ("拖手柄缩放: {0}x{1} -> {2}x{3}（缩放 {4}）" -f $r1.Width, $r1.Height, $r2.Width, $r2.Height, $s)
     Check ($r2.Width -gt $r1.Width + 60 -and $r2.Height -gt $r1.Height + 20) '拖右下角手柄能放大面板'
-    # 格子宽度 = 图标尺寸 + 28（DIP），从配置里读当前图标尺寸
-    $cfg = Get-Content (Join-Path $DataRoot 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    $tile = ((($cfg.folders | Where-Object { $_.id -eq 'a' }).iconSize) + 28)
-    $rem = (($r2.Width - 1) / $s - 36) % $tile
-    Check ($rem -lt 2.5 -or ($tile - $rem) -lt 2.5) "放大后的宽度对齐到整数个图标列（余量 $([Math]::Round($rem, 2))）"
+    # 缩放所见即所得：松手后宽高就是鼠标拖出来的宽高，不做任何回缩校正
+    $dx = $ex - $sx; $dy = $ey - $sy
+    $ew = $r1.Width + $dx; $eh = $r1.Height + $dy
+    Check ([Math]::Abs($r2.Width - $ew) -le 2 -and [Math]::Abs($r2.Height - $eh) -le 2) "松手后宽高等于鼠标拖出来的宽高（实际 $($r2.Width)x$($r2.Height)，预期 ${ew}x${eh}）"
     Save-Shot $a 'resize-large'
+}
+
+# ---------------------------------------------------------------- 测试：抽屉磁吸对齐
+# 在设置窗口里切换磁吸开关；返回切换后配置里的值是否符合预期
+function Set-SnapSetting([bool]$on) {
+    if (((Read-Config).settings.snapAlign) -eq $on) { return $true }
+    Start-Process -FilePath $Exe -ArgumentList "--data-dir `"$DataRoot`"" | Out-Null
+    $settings = Wait-Window '桌面抽屉 — 设置' 8000
+    if ($settings -eq [IntPtr]::Zero) { return $false }
+    Start-Sleep -Milliseconds 800
+    $chk = Find-ById $settings ([System.Windows.Automation.ControlType]::CheckBox) 'ChkSnap'
+    if (-not $chk) {
+        [void][W]::PostMessage($settings, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+        return $false
+    }
+    $chk.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+    Start-Sleep -Milliseconds 900
+    [void][W]::PostMessage($settings, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 600
+    return (((Read-Config).settings.snapAlign) -eq $on)
+}
+
+function Test-Snap {
+    $setOk = Set-SnapSetting $true
+    Check $setOk '设置窗口里切换磁吸开关并保存（配置 snapAlign = true）'
+    if (-not $setOk) { Set-SnapSetting $false | Out-Null; return }
+    $a = Panel '测试A'; $b = Panel '测试B'; $c = Panel '启动测试'
+    $cOrig = Rect-Of $c
+    try {
+        Move-PanelToFreeSpot $a | Out-Null
+        $ra = Rect-Of $a; $s = Scale-Of $a
+        $m = [int][Math]::Round(10 * $s)
+        $near = [int][Math]::Max(1, [Math]::Round(4 * $s))
+        $nearY = [int][Math]::Max(1, [Math]::Round(3 * $s))
+        $offsetX = [int][Math]::Round(150 * $s)
+        $offsetY = [int][Math]::Round(40 * $s)
+
+        # 让 B 和 A 一样大（前面的缩放测试可能改过 A 的尺寸），后面的同侧底边对齐才成立
+        [void][W]::SetWindowPos($b, [IntPtr]::Zero, 0, 0, $ra.Width, $ra.Height, 0x0002 -bor 0x0004 -bor 0x0010)
+        Start-Sleep -Milliseconds 500
+        # 把 B 摆到 A 右侧（放不下就摆左侧）+ 下移 40px；C 挪到 3000px 外，避免成为干扰目标
+        $rb0 = Rect-Of $b
+        $mon = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        foreach ($scr in [System.Windows.Forms.Screen]::AllScreens) {
+            $bb = $scr.Bounds
+            if ($ra.Left -ge $bb.Left -and $ra.Right -le $bb.Right -and $ra.Top -ge $bb.Top -and $ra.Bottom -le $bb.Bottom) { $mon = $bb; break }
+        }
+        $side = 'right'
+        if ($ra.Right + $offsetX + $rb0.Width -gt $mon.Right - 20 -or $ra.Top + $offsetY + $rb0.Height -gt $mon.Bottom - 20) { $side = 'left' }
+        if ($side -eq 'right') {
+            [void][W]::SetWindowPos($b, [IntPtr]::Zero, $ra.Right + $offsetX, $ra.Top + $offsetY, 0, 0, 0x0001 -bor 0x0004 -bor 0x0010)
+        }
+        else {
+            $bx = $ra.Left - $offsetX - $rb0.Width
+            if ($bx -lt $mon.Left -or ($ra.Left + [int](30 * $s) - $offsetX - $m - $near) -lt $mon.Left) {
+                Info 'SKIP  面板旁没有足够空间摆放吸附目标'
+                return
+            }
+            [void][W]::SetWindowPos($b, [IntPtr]::Zero, $bx, $ra.Top + $offsetY, 0, 0, 0x0001 -bor 0x0004 -bor 0x0010)
+        }
+        [void][W]::SetWindowPos($c, [IntPtr]::Zero, $ra.Right + 3000, $ra.Top + 3000, 0, 0, 0x0001 -bor 0x0004 -bor 0x0010)
+        Start-Sleep -Milliseconds 700
+        $rb = Rect-Of $b
+
+        # 1) 拖动首尾相接：A 紧贴 B（A.Right = B.Left + m），只吸 x 轴
+        $sx = $ra.Left + [int](30 * $s); $sy = $ra.Top + [int](28 * $s)
+        if ($side -eq 'right') { $dx = $offsetX + $m - $near } else { $dx = -$offsetX - $m - $near }
+        $before = Top-Windows
+        $script:During = $null; $script:Guides = @(); $script:AfterUp = $null
+        Invoke-WithMouse {
+            if (-not (Aim $a $sx $sy)) { return }
+            Drag-Begin $sx $sy ($sx + $dx) $sy
+            $script:During = Rect-Of $a
+            $script:Guides = @(Top-Windows | Where-Object { $before -notcontains $_ })
+            Drag-End ($sx + $dx) $sy
+        }
+        if ($script:Skipped) { Info 'SKIP  面板被遮挡，跳过拖动吸附'; return }
+        Start-Sleep -Milliseconds 500
+        $script:AfterUp = Rect-Of $a
+        $d = $script:During
+        $mid = if ($side -eq 'right') { $rb.Left + [int][Math]::Floor($m / 2) } else { $rb.Right - [int][Math]::Floor($m / 2) }
+        if ($side -eq 'right') {
+            Check ($d.Right -eq ($rb.Left + $m)) "拖动首尾相接：按住时 A.Right = B.Left + $m（实际 $($d.Right) vs $($rb.Left + $m)）"
+            Check ($d.Left -eq ($rb.Left + $m - $ra.Width)) "拖动首尾相接：A 左缘随宽度整体平移（$($d.Left)）"
+        }
+        else {
+            Check ($d.Left -eq ($rb.Right - $m)) "拖动首尾相接：按住时 A.Left = B.Right - $m（实际 $($d.Left) vs $($rb.Right - $m)）"
+            Check ($d.Right -eq ($rb.Right - $m + $ra.Width)) "拖动首尾相接：A 右缘随宽度整体平移（$($d.Right)）"
+        }
+        Check ($d.Top -eq $ra.Top -and $d.Width -eq $ra.Width -and $d.Height -eq $ra.Height) "拖动吸附只影响 x 轴，纵向位置和宽高不变（Top=$($d.Top) $($d.Width)x$($d.Height)）"
+        $newWins = @($script:Guides)
+        Check ($newWins.Count -eq 1) "拖动吸附时出现一个参考线窗口（实际 $($newWins.Count) 个）"
+        if ($newWins.Count -ge 1) {
+            $g = $newWins[0]
+            Check ([W]::IsToolWindow($g) -and [W]::IsTransparent($g)) '参考线窗口是工具窗口且鼠标穿透'
+            $gr = Rect-Of $g
+            Check ($gr.Left -le $mid -and $gr.Right -gt $mid -and $gr.Top -lt $gr.Bottom) "参考线窗口覆盖间隙中点 x=$mid（参考线窗口 $($gr.Left)..$($gr.Right)）"
+            $expTop = [Math]::Min($ra.Top, $rb.Top) + $m
+            $expBottom = [Math]::Max($ra.Top + $ra.Height, $rb.Bottom) - $m
+            Check ($gr.Top -eq $expTop -and $gr.Bottom -eq $expBottom) "参考线纵跨两个面板的可见范围（$($gr.Top)..$($gr.Bottom)，预期 $expTop..$expBottom）"
+        }
+        Check ($script:AfterUp.Left -eq $d.Left -and $script:AfterUp.Top -eq $d.Top -and $script:AfterUp.Right -eq $d.Right -and $script:AfterUp.Bottom -eq $d.Bottom) '抬起后位置不变（松手零校正）'
+        if ($newWins.Count -ge 1) { Check (-not [W]::IsWindowVisible($newWins[0])) '抬起后参考线窗口隐藏' }
+        Save-Shot $a 'snap-drag'
+        $ra = $script:AfterUp
+
+        # 2) 拖动同侧边：A 往下拖，使原始位置离 B.Top 差 3px，按住时吸到 B.Top
+        $sx = $ra.Left + [int](30 * $s); $sy = $ra.Top + [int](28 * $s)
+        $dy = ($rb.Top - $ra.Top) - $nearY
+        $script:During = $null; $script:AfterUp = $null
+        Invoke-WithMouse {
+            if (-not (Aim $a $sx $sy)) { return }
+            Drag-Begin $sx $sy $sx ($sy + $dy)
+            $script:During = Rect-Of $a
+            Drag-End $sx ($sy + $dy)
+        }
+        if ($script:Skipped) { Info 'SKIP  面板被遮挡，跳过拖动同侧边吸附'; return }
+        Start-Sleep -Milliseconds 400
+        $script:AfterUp = Rect-Of $a
+        Check ($script:During.Top -eq $rb.Top) "拖动同侧边：按住时 A.Top = B.Top（实际 $($script:During.Top) vs $($rb.Top)）"
+        Check ($script:AfterUp.Top -eq $rb.Top) "拖动同侧边：抬起后 A.Top 仍是 B.Top（$($script:AfterUp.Top)）"
+        $ra = $script:AfterUp
+
+        # 3) 缩放首尾相接：外部把 A 缩窄，拖靠近 B 的那条竖边，按住时与抬起后都吸附
+        #    B 在右时缩窄右边并拖 E 手柄；B 在左时镜像：从左侧缩窄并拖 W 手柄
+        $minW = [int][Math]::Ceiling(103 * $s)   # PadWidth 27 + (48 + 28) DIP
+        $narrow = [int][Math]::Min([Math]::Round(120 * $s), $ra.Width - $minW - [int](8 * $s))
+        $minH = [int][Math]::Ceiling(162 * $s)   # PadHeight 64 + (48 + 50) DIP
+        $narrowX = if ($side -eq 'right') { $ra.Left } else { $ra.Left + $narrow }
+        [void][W]::SetWindowPos($a, [IntPtr]::Zero, $narrowX, $ra.Top, $ra.Width - $narrow, $ra.Height, 0x0002 -bor 0x0004 -bor 0x0010)
+        Start-Sleep -Milliseconds 700
+        $rBefore = Rect-Of $a
+        $sy = $rBefore.Top + [int]($rBefore.Height / 2)
+        if ($side -eq 'right') {
+            $sx = $rBefore.Right - [int](13 * $s)
+            $dxE = $narrow - $nearY
+        }
+        else {
+            $sx = $rBefore.Left + [int](13 * $s)
+            $dxE = -($narrow - $nearY)
+        }
+        $script:During = $null; $script:AfterUp = $null
+        Invoke-WithMouse {
+            if (-not (Aim $a $sx $sy)) { return }
+            Drag-Begin $sx $sy ($sx + $dxE) $sy
+            $script:During = Rect-Of $a
+            Drag-End ($sx + $dxE) $sy
+        }
+        if ($script:Skipped) { Info 'SKIP  面板被遮挡，跳过缩放吸附'; return }
+        Start-Sleep -Milliseconds 400
+        $script:AfterUp = Rect-Of $a
+        if ($side -eq 'right') {
+            Check ($script:During.Right -eq ($rb.Left + $m)) "缩放首尾相接：按住时 A.Right = B.Left + $m（实际 $($script:During.Right)）"
+            Check ($script:AfterUp.Right -eq ($rb.Left + $m)) "缩放首尾相接：抬起后 A.Right 不变（$($script:AfterUp.Right)）"
+            Check ($script:AfterUp.Left -eq $rBefore.Left -and $script:AfterUp.Height -eq $rBefore.Height) "缩放吸附只动被拖的边，Left/Height 不变（Left=$($script:AfterUp.Left) Height=$($script:AfterUp.Height)）"
+        }
+        else {
+            Check ($script:During.Left -eq ($rb.Right - $m)) "缩放首尾相接：按住时 A.Left = B.Right - $m（实际 $($script:During.Left)）"
+            Check ($script:AfterUp.Left -eq ($rb.Right - $m)) "缩放首尾相接：抬起后 A.Left 不变（$($script:AfterUp.Left)）"
+            Check ($script:AfterUp.Right -eq $rBefore.Right -and $script:AfterUp.Height -eq $rBefore.Height) "缩放吸附只动被拖的边，Right/Height 不变（Right=$($script:AfterUp.Right) Height=$($script:AfterUp.Height)）"
+        }
+        $ra = $script:AfterUp
+
+        # 4) 缩放同侧边：外部把 A 降低，拖 S 手柄靠近 B.Bottom，吸到底边
+        $lower = [int][Math]::Min([Math]::Round(100 * $s), $ra.Height - $minH - [int](8 * $s))
+        [void][W]::SetWindowPos($a, [IntPtr]::Zero, $ra.Left, $ra.Top, $ra.Width, $ra.Height - $lower, 0x0002 -bor 0x0004 -bor 0x0010)
+        Start-Sleep -Milliseconds 700
+        $rBefore = Rect-Of $a
+        $sx = $rBefore.Left + [int]($rBefore.Width / 2); $sy = $rBefore.Bottom - [int](13 * $s)
+        $dyS = $lower - $nearY
+        $script:During = $null; $script:AfterUp = $null
+        Invoke-WithMouse {
+            if (-not (Aim $a $sx $sy)) { return }
+            Drag-Begin $sx $sy $sx ($sy + $dyS)
+            $script:During = Rect-Of $a
+            Drag-End $sx ($sy + $dyS)
+        }
+        if ($script:Skipped) { Info 'SKIP  面板被遮挡，跳过缩放同侧边吸附'; return }
+        Start-Sleep -Milliseconds 400
+        $script:AfterUp = Rect-Of $a
+        Check ($script:During.Bottom -eq $rb.Bottom) "缩放同侧边：按住时 A.Bottom = B.Bottom（实际 $($script:During.Bottom) vs $($rb.Bottom)）"
+        Check ($script:AfterUp.Bottom -eq $rb.Bottom -and $script:AfterUp.Top -eq $rBefore.Top) "缩放同侧边：抬起后 A.Bottom 不变、Top 不变（$($script:AfterUp.Bottom) / $($script:AfterUp.Top)）"
+        Save-Shot $a 'snap-resize'
+        $ra = $script:AfterUp
+
+        # 5) 按住 Alt 临时关闭：重复缩放首尾相接，不吸附也不出现参考线窗口
+        $narrowX = if ($side -eq 'right') { $ra.Left } else { $ra.Left + $narrow }
+        [void][W]::SetWindowPos($a, [IntPtr]::Zero, $narrowX, $ra.Top, $ra.Width - $narrow, $ra.Height, 0x0002 -bor 0x0004 -bor 0x0010)
+        Start-Sleep -Milliseconds 700
+        $rBefore = Rect-Of $a
+        $sy = $rBefore.Top + [int]($rBefore.Height / 2)
+        if ($side -eq 'right') { $sx = $rBefore.Right - [int](13 * $s); $dxA = $narrow - $nearY }
+        else { $sx = $rBefore.Left + [int](13 * $s); $dxA = -($narrow - $nearY) }
+        $before = Top-Windows
+        $script:During = $null; $script:Guides = @(); $script:AfterUp = $null
+        try {
+            [void][W]::SendKeyDown(0x12)
+            Start-Sleep -Milliseconds 150
+            Invoke-WithMouse {
+                if (-not (Aim $a $sx $sy)) { return }
+                Drag-Begin $sx $sy ($sx + $dxA) $sy
+                $script:During = Rect-Of $a
+                $script:Guides = @(Top-Windows | Where-Object { $before -notcontains $_ })
+                Drag-End ($sx + $dxA) $sy
+            }
+        }
+        finally {
+            [void][W]::SendKeyUp(0x12)
+        }
+        if ($script:Skipped) { Info 'SKIP  面板被遮挡，跳过 Alt 关闭吸附'; return }
+        Start-Sleep -Milliseconds 400
+        $script:AfterUp = Rect-Of $a
+        if ($side -eq 'right') {
+            $rawEdge = $rb.Left + $m - $nearY
+            Check ($script:During.Right -eq $rawEdge -and $script:AfterUp.Right -eq $rawEdge) "按住 Alt：不吸附，A.Right 停在原始值 $rawEdge（实际 $($script:AfterUp.Right)）"
+            Check ($script:AfterUp.Left -eq $rBefore.Left -and $script:AfterUp.Height -eq $rBefore.Height) '按住 Alt：对侧边不动、松手零校正'
+        }
+        else {
+            $rawEdge = $rb.Right - $m + $nearY
+            Check ($script:During.Left -eq $rawEdge -and $script:AfterUp.Left -eq $rawEdge) "按住 Alt：不吸附，A.Left 停在原始值 $rawEdge（实际 $($script:AfterUp.Left)）"
+            Check ($script:AfterUp.Right -eq $rBefore.Right -and $script:AfterUp.Height -eq $rBefore.Height) '按住 Alt：对侧边不动、松手零校正'
+        }
+        Check (@($script:Guides).Count -eq 0) "按住 Alt：不出现参考线窗口（实际 $(@($script:Guides).Count) 个）"
+    }
+    finally {
+        Set-SnapSetting $false | Out-Null
+        if ($c -ne [IntPtr]::Zero) { [void][W]::SetWindowPos($c, [IntPtr]::Zero, $cOrig.Left, $cOrig.Top, 0, 0, 0x0001 -bor 0x0004 -bor 0x0010) }
+    }
 }
 
 # ---------------------------------------------------------------- 测试：框选多选
@@ -1877,6 +2117,7 @@ try {
             'menu' { Test-Menu }
             'move' { Test-Move }
             'resize' { Test-Resize }
+            'snap' { Test-Snap }
             'multiselect' { Test-MultiSelect }
             'deskclear' { Test-DeskClear }
             'dragout' { Test-DragOut }

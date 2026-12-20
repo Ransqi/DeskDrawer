@@ -23,6 +23,8 @@
   <ItemGroup>
     <!-- 托盘图标和对话框图标通过 pack URI 读取 -->
     <Resource Include="app.ico" />
+    <!-- tools 下的验证脚本独立编译运行，不编进主项目 -->
+    <Compile Remove="tools\**" />
   </ItemGroup>
 
 </Project>

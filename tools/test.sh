@@ -13,6 +13,10 @@ if grep -qE "warning" tools/out/build.log; then
   grep -E "warning" tools/out/build.log | sort -u | head -n 20
 fi
 echo "构建成功"
+if ! dotnet run --file tools/snapcheck.cs; then
+  echo "snapcheck 失败，未运行测试"
+  exit 1
+fi
 if [ $# -gt 0 ]; then
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/verify.ps1 -Tests "$1" 2>&1 | grep -vE '^\s+at |^\s*\+[A-Za-z]'
 else
