@@ -125,6 +125,8 @@
 
   <!-- ============ 复选框 ============ -->
   <Style TargetType="CheckBox">
+    <!-- 文字颜色必须显式设置：靠继承的话，一旦祖先没设 Foreground 就会退回系统默认的黑色，深色主题下看不见 -->
+    <Setter Property="Foreground" Value="{DynamicResource Theme.Text}" />
     <Setter Property="FocusVisualStyle" Value="{x:Null}" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="VerticalContentAlignment" Value="Center" />

@@ -29,6 +29,9 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     private const double PadHeight = 64;
     private const double CollapsedW = 124;
     private const double CollapsedH = 146;
+    // 折叠视图四周的透明边距（XAML 里 CollapsedView 的 Margin），必须算进窗口尺寸，
+    // 否则右边和下边的框线会被窗口裁掉
+    private const double CollapsedMargin = 10;
     private static readonly int[] IconSizes = { 32, 48, 64, 96 };
     private static readonly Brush HoverBrush = Frozen("#1FFFFFFF");
     private static readonly Brush AccentBrush = Frozen("#FF7EB2F0");
@@ -220,7 +223,13 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         if (_cfg.IsCollapsed)
         {
             var s = Scale;
-            r = new Native.RECT { Left = _cfg.X, Top = _cfg.Y, Right = _cfg.X + (int)Math.Ceiling(CollapsedW * s), Bottom = _cfg.Y + (int)Math.Ceiling(CollapsedH * s) };
+            r = new Native.RECT
+            {
+                Left = _cfg.X,
+                Top = _cfg.Y,
+                Right = _cfg.X + (int)Math.Ceiling((CollapsedW + CollapsedMargin * 2) * s),
+                Bottom = _cfg.Y + (int)Math.Ceiling((CollapsedH + CollapsedMargin * 2) * s),
+            };
         }
         else
         {
