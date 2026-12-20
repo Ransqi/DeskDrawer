@@ -97,6 +97,7 @@ Position, size, collapsed state, display mode, icon size, and background opacity
 | Double-click | Open (programs, files, shortcuts, folders, URL shortcuts) |
 | Single click | Select; Ctrl+click toggles multi-select, Shift+click range-selects, arrow keys move (Shift+arrow extends) |
 | Hold and drag on blank area | **Band-select** (like Explorer); hold Ctrl while dragging from blank area to add to the selection |
+| Click the desktop | Clears the panel's selection (just like Explorer clearing its icon selection on a desktop click); also applies when a blank-area click passes through in click-through mode |
 | Ctrl + A | Select all |
 | Enter | Open all selected items (asks for confirmation above 10) |
 | Delete | Move all selected items to the Recycle Bin (recoverable) |
