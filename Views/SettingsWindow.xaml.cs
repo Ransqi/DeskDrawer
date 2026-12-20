@@ -1,0 +1,197 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using DeskDrawer.Models;
+using DeskDrawer.Services;
+using Microsoft.Win32;
+
+namespace DeskDrawer.Views;
+
+public partial class SettingsWindow : Window
+{
+    private static readonly int[] IconSizes = { 32, 48, 64, 96 };
+    private bool _loading = true;
+
+    public SettingsWindow()
+    {
+        InitializeComponent();
+        // 居中到光标所在的显示器：用户从托盘或哪个屏幕唤出设置，窗口就出现在哪里
+        DialogPlacement.CenterOn(this, DialogPlacement.CursorPoint());
+        TxtConfigPath.Text = App.Host.Config.ConfigPath;
+        LoadValues();
+        RefreshList();
+        _loading = false;
+    }
+
+    private static AppSettings Settings => App.Host.Settings;
+
+    private void LoadValues()
+    {
+        ChkStartup.IsChecked = Settings.RunAtStartup;
+        TxtDefaultRoot.Text = Settings.DefaultRoot;
+        CmbDrop.ItemsSource = new[] { "移动", "复制", "创建快捷方式" };
+        CmbDrop.SelectedIndex = (int)Settings.DefaultDropAction;
+        CmbMode.ItemsSource = new[] { "悬浮遮挡", "鼠标穿透" };
+        CmbMode.SelectedIndex = (int)Settings.DefaultDisplayMode;
+        CmbIcon.ItemsSource = new[] { "小（32px）", "中（48px）", "大（64px）", "特大（96px）" };
+        var iconIndex = Array.IndexOf(IconSizes, Settings.DefaultIconSize);
+        CmbIcon.SelectedIndex = iconIndex < 0 ? 1 : iconIndex;
+        ChkHidden.IsChecked = Settings.ShowHiddenFiles;
+    }
+
+    private void RefreshList()
+    {
+        FolderList.ItemsSource = null;
+        FolderList.ItemsSource = App.Host.Config.Config.Folders.ToList();
+    }
+
+    private void ChkStartup_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+        var enabled = ChkStartup.IsChecked == true;
+        AutoStartService.Set(enabled);
+        Settings.RunAtStartup = enabled;
+        App.Host.Save();
+    }
+
+    private void TxtDefaultRoot_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+        var path = TxtDefaultRoot.Text.Trim();
+        if (!Path.IsPathRooted(path))
+        {
+            TxtDefaultRoot.Text = Settings.DefaultRoot;
+            return;
+        }
+        Settings.DefaultRoot = path;
+        App.Host.Save();
+    }
+
+    private void BrowseRoot_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog { Title = "选择默认目录" };
+        if (Directory.Exists(Settings.DefaultRoot))
+        {
+            dialog.InitialDirectory = Settings.DefaultRoot;
+        }
+        if (dialog.ShowDialog(this) == true)
+        {
+            TxtDefaultRoot.Text = dialog.FolderName;
+            Settings.DefaultRoot = dialog.FolderName;
+            App.Host.Save();
+        }
+    }
+
+    private void CmbDrop_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || CmbDrop.SelectedIndex < 0)
+        {
+            return;
+        }
+        Settings.DefaultDropAction = (DropAction)CmbDrop.SelectedIndex;
+        App.Host.Save();
+    }
+
+    private void CmbMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || CmbMode.SelectedIndex < 0)
+        {
+            return;
+        }
+        Settings.DefaultDisplayMode = (DisplayMode)CmbMode.SelectedIndex;
+        App.Host.Save();
+    }
+
+    private void CmbIcon_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || CmbIcon.SelectedIndex < 0)
+        {
+            return;
+        }
+        Settings.DefaultIconSize = IconSizes[CmbIcon.SelectedIndex];
+        App.Host.Save();
+    }
+
+    private void ChkHidden_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+        Settings.ShowHiddenFiles = ChkHidden.IsChecked == true;
+        App.Host.Save();
+        foreach (var window in App.Host.Folders)
+        {
+            window.ReloadItems();
+        }
+    }
+
+    private FolderConfig? SelectedFolder => FolderList.SelectedItem as FolderConfig;
+
+    private void New_Click(object sender, RoutedEventArgs e)
+    {
+        App.Host.NewFolderDialog();
+        RefreshList();
+    }
+
+    private void Edit_Click(object sender, RoutedEventArgs e)
+    {
+        var cfg = SelectedFolder;
+        var dialog = cfg == null ? null : FolderEditDialog.ShowEdit(cfg, DialogPlacement.CursorPoint());
+        if (dialog == null)
+        {
+            return;
+        }
+        cfg!.Name = dialog.FolderName;
+        cfg.Directory = dialog.DirectoryPath;
+        App.Host.ApplyFolderEdit(cfg);
+        RefreshList();
+    }
+
+    private void Locate_Click(object sender, RoutedEventArgs e)
+    {
+        if (SelectedFolder is { } cfg)
+        {
+            App.Host.Find(cfg)?.Flash();
+        }
+    }
+
+    private void Remove_Click(object sender, RoutedEventArgs e)
+    {
+        var cfg = SelectedFolder;
+        if (cfg == null)
+        {
+            return;
+        }
+        var answer = MessageBox.Show(this,
+            $"从桌面移除「{cfg.Name}」？\n\n只是移除面板，目录里的文件会原样保留。",
+            "桌面抽屉", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.OK)
+        {
+            return;
+        }
+        App.Host.RemoveFolder(cfg);
+        RefreshList();
+    }
+
+    private void OpenConfigDir_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(App.Host.Config.DataDir) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Log.Error("打开配置目录失败", ex);
+        }
+    }
+}

@@ -1,0 +1,43 @@
+using System.ComponentModel;
+using System.Windows.Media.Imaging;
+
+namespace DeskDrawer.Models;
+
+/// 面板里的一个条目（文件、文件夹或快捷方式）。
+public sealed class ItemEntry : INotifyPropertyChanged
+{
+    public ItemEntry(string fullPath, string displayName, bool isDirectory, bool isShortcut, bool isUrl, long lastWriteTick)
+    {
+        FullPath = fullPath;
+        DisplayName = displayName;
+        IsDirectory = isDirectory;
+        IsShortcut = isShortcut;
+        IsUrl = isUrl;
+        LastWriteTick = lastWriteTick;
+    }
+
+    public string FullPath { get; }
+    public string DisplayName { get; }
+    public bool IsDirectory { get; }
+    public bool IsShortcut { get; }
+    public bool IsUrl { get; }
+    public long LastWriteTick { get; }
+
+    private BitmapSource? _icon;
+
+    public BitmapSource? Icon
+    {
+        get => _icon;
+        set
+        {
+            if (ReferenceEquals(_icon, value))
+            {
+                return;
+            }
+            _icon = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Icon)));
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+}

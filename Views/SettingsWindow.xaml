@@ -1,0 +1,76 @@
+<Window x:Class="DeskDrawer.Views.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="桌面抽屉 — 设置" Width="660" Height="540"
+        WindowStartupLocation="Manual" ResizeMode="CanMinimize"
+        Icon="pack://application:,,,/app.ico">
+  <Grid Margin="14">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+
+    <GroupBox Header="常规" Padding="10,6">
+      <StackPanel>
+        <CheckBox x:Name="ChkStartup" Content="开机时自动启动（写入当前用户的启动项，不需要管理员权限）" Click="ChkStartup_Click" />
+        <Grid Margin="0,8,0,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <Label Content="新建文件夹的默认目录：" VerticalAlignment="Center" Padding="0,0,0,0" Margin="0,0,8,0" />
+          <TextBox x:Name="TxtDefaultRoot" Grid.Column="1" VerticalContentAlignment="Center" LostFocus="TxtDefaultRoot_LostFocus" />
+          <Button Content="浏览…" Grid.Column="2" MinWidth="64" Margin="8,0,0,0" Click="BrowseRoot_Click" />
+        </Grid>
+        <WrapPanel Margin="0,8,0,0">
+          <Label Content="拖入方式：" VerticalAlignment="Center" Padding="0,0,0,0" />
+          <ComboBox x:Name="CmbDrop" Width="104" SelectionChanged="CmbDrop_SelectionChanged" />
+          <Label Content="显示模式：" Margin="14,0,0,0" VerticalAlignment="Center" Padding="0,0,0,0" />
+          <ComboBox x:Name="CmbMode" Width="96" SelectionChanged="CmbMode_SelectionChanged" />
+          <Label Content="图标大小：" Margin="14,0,0,0" VerticalAlignment="Center" Padding="0,0,0,0" />
+          <ComboBox x:Name="CmbIcon" Width="100" SelectionChanged="CmbIcon_SelectionChanged" />
+        </WrapPanel>
+        <TextBlock Text="默认值用于之后新建的文件夹；已有文件夹可以在它自己的右键菜单里单独调整。" Foreground="#888888" Margin="0,6,0,0" />
+        <CheckBox x:Name="ChkHidden" Content="显示隐藏文件和系统文件" Margin="0,6,0,0" Click="ChkHidden_Click" />
+      </StackPanel>
+    </GroupBox>
+
+    <GroupBox Header="桌面上的文件夹" Grid.Row="1" Padding="10,6" Margin="0,10,0,0">
+      <DockPanel>
+        <UniformGrid Columns="4" DockPanel.Dock="Bottom" Margin="0,8,0,0">
+          <Button Content="新建…" Click="New_Click" Margin="0,0,6,0" />
+          <Button Content="编辑…" Click="Edit_Click" Margin="0,0,6,0" />
+          <Button Content="定位" Click="Locate_Click" Margin="0,0,6,0" />
+          <Button Content="从桌面移除" Click="Remove_Click" />
+        </UniformGrid>
+        <ListView x:Name="FolderList" SelectionMode="Single">
+          <ListView.ItemContainerStyle>
+            <Style TargetType="ListViewItem">
+              <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
+            </Style>
+          </ListView.ItemContainerStyle>
+          <ListView.View>
+            <GridView>
+              <GridViewColumn Header="名称" DisplayMemberBinding="{Binding Name}" Width="140" />
+              <GridViewColumn Header="存储目录" DisplayMemberBinding="{Binding Directory}" Width="300" />
+              <GridViewColumn Header="显示模式" DisplayMemberBinding="{Binding ModeText}" Width="90" />
+            </GridView>
+          </ListView.View>
+        </ListView>
+      </DockPanel>
+    </GroupBox>
+
+    <DockPanel Grid.Row="2" Margin="0,10,0,0">
+      <Button Content="关闭" DockPanel.Dock="Right" IsCancel="True" MinWidth="72" />
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <TextBlock Text="配置文件：" Foreground="#666666" />
+        <TextBlock x:Name="TxtConfigPath" Foreground="#666666" />
+        <TextBlock Margin="8,0,0,0">
+          <Hyperlink Click="OpenConfigDir_Click" Foreground="#1E6FD9">打开目录</Hyperlink>
+        </TextBlock>
+      </StackPanel>
+    </DockPanel>
+  </Grid>
+</Window>

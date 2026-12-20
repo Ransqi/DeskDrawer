@@ -1,0 +1,176 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Windows.Threading;
+using DeskDrawer.Models;
+
+namespace DeskDrawer.Services;
+
+/// 配置的读写与保存调度。数据目录的确定顺序：--data-dir 参数 > exe 旁的 config.json（便携模式）> %APPDATA%\DeskDrawer。
+public sealed class ConfigService
+{
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    private readonly DispatcherTimer _saveTimer;
+
+    public ConfigService(string dataDir)
+    {
+        DataDir = dataDir;
+        _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _saveTimer.Tick += (_, _) =>
+        {
+            _saveTimer.Stop();
+            SaveNow();
+        };
+    }
+
+    public string DataDir { get; }
+
+    public string ConfigPath => Path.Combine(DataDir, "config.json");
+
+    public AppConfig Config { get; private set; } = new();
+
+    public AppSettings Settings => Config.Settings;
+
+    public bool IsFirstRun { get; private set; }
+
+    public event Action? Saved;
+
+    public static string ResolveDataDir(string[] args)
+    {
+        for (var i = 0; i < args.Length - 1; i++)
+        {
+            if (args[i].Equals("--data-dir", StringComparison.OrdinalIgnoreCase))
+            {
+                return Path.GetFullPath(args[i + 1]);
+            }
+        }
+        var exeDir = AppContext.BaseDirectory;
+        if (File.Exists(Path.Combine(exeDir, "config.json")))
+        {
+            return exeDir;
+        }
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var dataDir = Path.Combine(appData, "DeskDrawer");
+
+        // 从旧版迁移：数据目录曾经叫 %APPDATA%\DesktopFolders，只搬运一次，之后以新目录为准
+        var legacyDir = Path.Combine(appData, "DesktopFolders");
+        var legacyConfig = Path.Combine(legacyDir, "config.json");
+        if (!File.Exists(Path.Combine(dataDir, "config.json")) && File.Exists(legacyConfig))
+        {
+            try
+            {
+                Directory.CreateDirectory(dataDir);
+                File.Copy(legacyConfig, Path.Combine(dataDir, "config.json"), overwrite: false);
+                foreach (var old in Directory.GetFiles(legacyDir, "config.json.bad-*"))
+                {
+                    File.Copy(old, Path.Combine(dataDir, Path.GetFileName(old)), overwrite: false);
+                }
+            }
+            catch
+            {
+                // 迁移失败不阻断启动，走全新配置
+            }
+        }
+        return dataDir;
+    }
+
+    /// 数据目录对应的单实例标识，同一数据目录只允许一个实例。
+    public static string InstanceKey(string dataDir)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(dataDir.TrimEnd('\\', '/').ToUpperInvariant()));
+        return Convert.ToHexString(hash)[..16];
+    }
+
+    public void Load()
+    {
+        Directory.CreateDirectory(DataDir);
+        if (!File.Exists(ConfigPath))
+        {
+            IsFirstRun = true;
+            Config = new AppConfig();
+            FixDefaults();
+            return;
+        }
+
+        try
+        {
+            Config = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(ConfigPath), JsonOpts) ?? new AppConfig();
+            IsFirstRun = !Config.Settings.FirstRunDone;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("配置文件损坏，已备份并重建", ex);
+            try
+            {
+                File.Copy(ConfigPath, ConfigPath + ".bad-" + DateTime.Now.ToString("yyyyMMddHHmmss"));
+            }
+            catch
+            {
+                // 备份失败也只能重建
+            }
+            Config = new AppConfig();
+            IsFirstRun = true;
+        }
+        FixDefaults();
+    }
+
+    private void FixDefaults()
+    {
+        Config.Settings ??= new AppSettings();
+        Config.Folders ??= new List<FolderConfig>();
+        if (string.IsNullOrWhiteSpace(Config.Settings.DefaultRoot))
+        {
+            Config.Settings.DefaultRoot = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "桌面抽屉");
+        }
+        foreach (var folder in Config.Folders)
+        {
+            if (folder.IconSize is not (32 or 48 or 64 or 96))
+            {
+                folder.IconSize = Config.Settings.DefaultIconSize is 32 or 48 or 64 or 96 ? Config.Settings.DefaultIconSize : 48;
+            }
+        }
+    }
+
+    /// 合并 500ms 内的连续修改后再落盘。
+    public void SaveDebounced()
+    {
+        _saveTimer.Stop();
+        _saveTimer.Start();
+    }
+
+    public void SaveNow()
+    {
+        _saveTimer.Stop();
+        try
+        {
+            var tmp = ConfigPath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(Config, JsonOpts));
+            if (File.Exists(ConfigPath))
+            {
+                File.Replace(tmp, ConfigPath, null);
+            }
+            else
+            {
+                File.Move(tmp, ConfigPath);
+            }
+            Saved?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("保存配置失败", ex);
+        }
+    }
+}

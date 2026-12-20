@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <AssemblyName>DeskDrawer</AssemblyName>
+    <RootNamespace>DeskDrawer</RootNamespace>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <Version>1.0.0</Version>
+    <Product>桌面抽屉</Product>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- 只用 WinForms 的 NotifyIcon，不走 WinForms 窗口；DPI 由清单里的 PerMonitorV2 负责 -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 托盘图标和对话框图标通过 pack URI 读取 -->
+    <Resource Include="app.ico" />
+  </ItemGroup>
+
+</Project>

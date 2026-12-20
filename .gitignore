@@ -1,0 +1,8 @@
+bin/
+obj/
+publish/
+tools/out/
+*.user
+.vs/
+.zcode/
+dist/
