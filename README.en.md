@@ -99,10 +99,14 @@ Position, size, collapsed state, display mode, icon size, and background opacity
 | Hold and drag on blank area | **Band-select** (like Explorer); hold Ctrl while dragging from blank area to add to the selection |
 | Click the desktop | Clears the panel's selection (just like Explorer clearing its icon selection on a desktop click); also applies when a blank-area click passes through in click-through mode |
 | Ctrl + A | Select all |
+| Ctrl + X | Cut all selected items (icons turn translucent, Esc cancels), just like Explorer |
+| Ctrl + C | Copy all selected items to the clipboard |
+| Ctrl + V | Paste clipboard files into the panel: items that were **cut** (Ctrl+X in a panel, or cut in Explorer) are **moved** in; copied ones are copied |
 | Enter | Open all selected items (asks for confirmation above 10) |
 | Delete | Move all selected items to the Recycle Bin (recoverable) |
 | Right-click | Open (opens all selected) / Open file location / Rename / Delete N items / Properties (the last three change with single vs. multi-select) |
 | Drag an icon onto another cell inside the panel | **Move it there**; the placement is remembered (dropping onto an occupied cell swaps the two). New files land on the first free cell. Icons that no longer fit when the panel gets narrower or the icons get bigger shift temporarily and return once they fit again. Tick "Auto arrange icons" in the panel menu for name order instead |
+| Drag an icon onto a **subfolder icon** inside the panel | **Drop it into that subfolder** (just like Explorer; the same works when dragging in from outside. Ctrl = copy, Ctrl+Shift = create shortcut) |
 | Drag to desktop or Explorer | Drags **all selected items** out of the panel together |
 
 ### Drag & Drop Rules
@@ -115,6 +119,7 @@ Drag in and drag out are both customizable: **Settings holds the global default,
 | Drag **out of** a panel | Copy (default; can be changed to move / create shortcut) | Copy | Move | Create shortcut |
 
 - When drag-in is "ask every time", releasing the mouse pops up a menu to choose what happens this time.
+- Dropping onto a **subfolder icon** inside a panel moves the items into that subfolder — both when dragging within the panel and when dragging in from the desktop or Explorer (Ctrl = copy, Ctrl+Shift = create shortcut). Organizing inside a panel never pops the "ask every time" menu; drops from outside still do, with the menu items naming that subfolder.
 - When drag-out is "move" and no modifier is held, dropping onto **the desktop or a file area in Explorer** is completed as a true move (the source panel cleans up the original; it still goes to the Recycle Bin). Dropping onto an ordinary program window (e.g. an editor) does not delete the original.
 - When drag-out is "create shortcut", dropping onto the desktop creates a shortcut; hold Ctrl / Shift before dragging to temporarily switch to copy / move.
 - Modifiers always take priority over panel settings: Ctrl while dragging = copy, Shift = move, Ctrl+Shift = create shortcut.
