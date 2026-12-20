@@ -18,7 +18,7 @@
 
 | Collapsed to a small icon | Empty-drawer guide | Panel context menu |
 |---|---|---|
-| <img src="docs/img/collapsed.png" width="160" alt="When collapsed, a 2×2 preview of the first four icons is shown"> | <img src="docs/img/empty.png" width="200" alt="An empty drawer shows a dashed guide box"> | <img src="docs/img/menu.png" width="220" alt="Panel context menu"> |
+| <img src="docs/img/collapsed.png" width="135" alt="When collapsed, a compact glass-style tile"> | <img src="docs/img/empty.png" width="200" alt="An empty drawer shows a dashed guide box"> | <img src="docs/img/menu.png" width="220" alt="Panel context menu"> |
 
 ## Download & Install
 
@@ -62,7 +62,7 @@ Launching the app again (or double-clicking its tray icon) opens the Settings wi
 | Launch without opening | Icons in a panel launch on double-click; single-click selects, Enter opens |
 | **Band-select inside panels** | Hold the left button on a panel's blank area and drag to band-select multiple icons, just like Explorer; Ctrl+A selects all, Delete batch-deletes, Enter batch-opens |
 | **Customizable drag in / drag out** | A global default plus per-panel overrides: move / copy / create shortcut / ask every time (drag in) |
-| **Shell context-menu integration** | Right-click a file / folder / blank desktop area → "DeskDrawer ▸" to stow files into a chosen drawer, create drawers, or show/hide all panels in one click |
+| **Shell context-menu integration** | Right-click a file / folder / blank desktop area → "DeskDrawer ▸" to stow files and folders into a chosen drawer, put a folder on the desktop, or show/hide all panels in one click |
 | Other | Light / dark / follow-system themes, tray icon, single instance, real-time folder sync, multi-monitor & high-DPI support, automatic restore after Explorer restarts |
 
 ## Quick Start
@@ -79,10 +79,11 @@ Launching the app again (or double-clicking its tray icon) opens the Settings wi
 |---|---|
 | Drag the title bar | Move the panel |
 | Drag any edge / corner | Resize; width and height snap to whole icon columns / rows |
-| Double-click the title bar, or click `˅` in the top-right | Collapse into a small icon (a 2×2 preview of the first 4 icons + name) |
+| Double-click the title bar | Open the drawer's storage folder in File Explorer |
+| Click `˅` in the top-right (or "Collapse" in the panel menu) | Collapse into a small glass-style tile (a preview of up to 4 icons + the name centered below) |
 | Double-click the collapsed icon | Expand back to the previous size |
 | Click `⋯` in the top-right | Opens the panel menu below the button (same as right-clicking the title bar) |
-| Right-click title bar / blank area | Panel menu: open in Explorer, new subfolder, paste, rename, change folder, display mode, icon size, background opacity, drag behavior, collapse, settings, remove from desktop |
+| Right-click title bar / blank area | Panel menu: open in Explorer, new subfolder, paste, rename, change folder, display mode, icon size, auto arrange icons, background opacity, drag behavior, collapse, settings, remove from desktop |
 | F2 | Rename the drawer (renames the selected icon if one is selected) |
 | Ctrl + V | Paste files from the clipboard into the folder |
 
@@ -100,6 +101,7 @@ Position, size, collapsed state, display mode, icon size, and background opacity
 | Enter | Open all selected items (asks for confirmation above 10) |
 | Delete | Move all selected items to the Recycle Bin (recoverable) |
 | Right-click | Open (opens all selected) / Open file location / Rename / Delete N items / Properties (the last three change with single vs. multi-select) |
+| Drag an icon onto another cell inside the panel | **Move it there**; the placement is remembered (dropping onto an occupied cell swaps the two). New files land on the first free cell. Icons that no longer fit when the panel gets narrower or the icons get bigger shift temporarily and return once they fit again. Tick "Auto arrange icons" in the panel menu for name order instead |
 | Drag to desktop or Explorer | Drags **all selected items** out of the panel together |
 
 ### Drag & Drop Rules
@@ -125,9 +127,12 @@ After enabling "Add to context menu" in Settings (or the tray menu):
 
 | Right-click target | Menu contents |
 |---|---|
-| File / folder / desktop icon | DeskDrawer ▸ → one entry per drawer, "Move to "xx"" (follows that drawer's drag-in mode) / New drawer (created instantly, no dialog) / New folder… / Show all panels / Hide all panels / DeskDrawer settings |
-| Blank area in a folder / on the desktop | DeskDrawer ▸ → one entry per drawer, "Open "xx"" / Put this folder on the desktop / New drawer (created instantly, no dialog) / New folder… / Show all panels / Hide all panels / DeskDrawer settings |
+| File / desktop icon | DeskDrawer ▸ → one entry per drawer, "Move to "xx"" (follows that drawer's drag-in mode) / Show all panels / Hide all panels / DeskDrawer settings |
+| Folder | DeskDrawer ▸ → one entry per drawer, "Move to "xx"" / Put this folder on the desktop / Show all panels / Hide all panels / DeskDrawer settings |
+| Blank area in an Explorer folder | DeskDrawer ▸ → Put this folder on the desktop / New folder… / Show all panels / Hide all panels / DeskDrawer settings |
+| Blank area on the desktop | DeskDrawer ▸ → New folder… / Show all panels / Hide all panels / DeskDrawer settings |
 
+- The entries depend on what was right-clicked: "stow into a drawer" for a selected file or folder, "create / put on the desktop" for blank areas.
 - Everything is written under the current user's registry (HKCU), **no administrator rights needed**; toggling takes effect immediately.
 - Multi-select several files and click "Move to "xx"" to merge them into a single batch move.
 - On Windows 10 the entry appears directly in the context menu; on Windows 11's new menu you must click "Show more options" (or press Shift+F10) to see it — a system limitation.
@@ -226,7 +231,7 @@ Compress-Archive -Path publish\self-contained\DeskDrawer.exe -DestinationPath De
 
 ## Automated Verification
 
-`tools\verify.ps1` launches a test instance with its own data directory (your real settings are untouched) and checks, item by item: desktop layering, click-through, folder sync, double-click launch, rename, delete, collapse, context menu, drag-resize, **band-select, drag modes, shell context-menu integration, theme switching**, the Settings window, single instance, and the autostart entry; it writes screenshots to `tools\out\`.
+`tools\verify.ps1` launches a test instance with its own data directory (your real settings are untouched) and checks, item by item: desktop layering, click-through, folder sync, double-click launch, rename, delete, collapse, context menu, drag-resize, **band-select, drag modes, shell context-menu integration, icon placement, per-target context menu, theme switching**, the Settings window, single instance, and the autostart entry; it writes screenshots to `tools\out\`.
 
 ```powershell
 dotnet build -c Debug                 # build first
@@ -283,6 +288,7 @@ These involve real Explorer drag & drop and the shell context menu; after instal
 - Renaming a drawer only changes the display name, not the folder name on disk.
 - With hundreds or thousands of files in one folder, icon loading takes a moment.
 - On Windows 11's new context menu you must click "Show more options" to see "DeskDrawer" — a system limitation (visible directly on Windows 10).
+- The glass look of the collapsed tile is simulated (translucent tint + highlights), not a real backdrop blur: the panels are layered transparent windows, which Windows' acrylic blur does not apply to.
 - Dark / light themes apply only to the Settings window, dialogs, and context menus; the drawer panels on the desktop are always dark translucent.
 - The context menu is written to the current user's registry (HKCU); other users' context menus on the same system are unaffected.
 - Uninstalling does **not** delete files in drawer folders or user settings (`%APPDATA%\DeskDrawer`); delete them manually if you want a full cleanup.
