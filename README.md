@@ -22,23 +22,20 @@
 
 ## 下载安装
 
-两种方式任选：
+下载 zip 解压到一个文件夹，里面是自包含单文件的 `DeskDrawer.exe`：
 
-| 安装包 | 适合 | 说明 |
-|---|---|---|
-| `DeskDrawer-Setup-<版本>-win-x64.exe` | **推荐，大多数人** | 安装向导（可静默安装 `/S`），装到 `%LOCALAPPDATA%\Programs\DeskDrawer`，自动配好开始菜单和卸载入口 |
-| `DeskDrawer-<版本>-win-x64.exe` | 便携党 | 自包含单文件，解压即用；在它旁边放一个 `config.json` 就是便携模式（配置不写 %APPDATA%） |
+| 文件 | 说明 |
+|---|---|
+| `DeskDrawer-<版本>-win-x64.zip` | 解压即用：双击其中的 `DeskDrawer.exe`，无需安装、无需 .NET 运行时；在 exe 旁边放一个 `config.json` 就是便携模式（配置不写 %APPDATA%） |
 
-两个都不需要安装 .NET 运行时。
-
-1. 运行安装包（或便携版 `DeskDrawer.exe`），首次运行会在主显示器右上角创建一个名为「常用」的示例抽屉；
+1. 运行 `DeskDrawer.exe`，首次运行会在主显示器右上角创建一个名为「常用」的示例抽屉；
 2. 把桌面上的图标拖进抽屉——它们会被**移动**到抽屉对应的目录里，桌面上就清爽了。
 
 > Windows SmartScreen 可能会提示「已保护你的电脑」（未做代码签名的常见提示），点「更多信息 → 仍要运行」即可。
 
-再次启动程序（或双击托盘图标）会打开设置窗口。从旧版 `DesktopFolders` 升级时，配置会从 `%APPDATA%\DesktopFolders` 自动迁移。
+再次启动程序（或双击托盘图标）会打开设置窗口。从旧版 `DesktopFolders` 升级时，配置会从 `%APPDATA%\DesktopFolders` 自动迁移。之前用 v1.2.0 安装包装过的用户，直接改用 zip 版即可，配置不受影响。
 
-**卸载**：控制面板 → 应用 → 桌面抽屉。卸载时会自动清掉右键菜单项和开机启动项；抽屉目录里的文件原样保留，用户配置也保留。
+**卸载**：删除程序文件夹即可。若开启了开机启动或右键菜单，先在设置窗口里关掉对应开关，免得留下无主的开机启动项/右键菜单项；抽屉目录里的文件原样保留，用户配置也保留。
 
 ## 平台支持
 
@@ -222,6 +219,7 @@ dotnet build -c Debug                 # 调试构建，产物在 bin\Debug\net10
 - 编译安装包需要 NSIS：默认找 `%LOCALAPPDATA%\DesktopFolders-build\nsis-3.10\nsis-3.10\makensis.exe`，没有时自动下载（SourceForge；不可达时自动改用 NuGet 上的 NSIS-Tool 官方二进制包）。也可以用 `-NsisPath <路径>` 指定已有的 makensis.exe。
 - 安装包静默安装 / 卸载：`DeskDrawer-Setup-<版本>-win-x64.exe /S /D=<目录>`、`Uninstall.exe /S`（`/D=` 必须是最后一个参数且不加引号）。
 - ⚠️ 不带参数的发布默认输出到 `publish\` 根目录；如果那里还留着正在运行的旧版本（文件被锁），发布会失败——发布前先退出正在运行的旧版本。
+- 自 v1.3.0 起，GitHub release 只提供 zip 便携包（自包含单文件 exe 装进带版本号的文件夹）；`-Installer` 仍可构建安装包，但不再作为发布产物维护。
 
 想自己打 zip 包：
 
