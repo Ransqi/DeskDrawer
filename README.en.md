@@ -27,11 +27,11 @@ Two options:
 | Package | Best for | Notes |
 |---|---|---|
 | `DeskDrawer-Setup-<version>-win-x64.exe` | **Recommended, most people** | Setup wizard (silent install with `/S`); installs to `%LOCALAPPDATA%\Programs\DeskDrawer` and automatically creates Start-menu and uninstall entries |
-| `DeskDrawer-<version>-win-x64.exe` | Portable users | Self-contained single file, ready to run after extraction; place a `config.json` next to it for portable mode (settings are not written to %APPDATA%) |
+| `DeskDrawer-<version>-win-x64.zip` | Portable users | Self-contained single file, ready to run after extraction; settings live in `%APPDATA%\DeskDrawer`, never inside the program folder |
 
 Neither requires the .NET runtime.
 
-1. Run the installer (or the portable `DeskDrawer.exe`). On first launch, a sample drawer named "常用" (Favorites) is created at the top-right corner of the primary display;
+1. Run `DeskDrawer.exe`. On first launch, a sample drawer named "常用" (Favorites) is created at the top-right corner of the primary display; if `config.json` does not exist yet, it is created under `%APPDATA%\DeskDrawer` and a tray balloon tells you where it is;
 2. Drag desktop icons into the drawer — they are **moved** into the drawer's backing folder, and your desktop gets tidy again.
 
 > Windows SmartScreen may show the "Windows protected your PC" prompt (typical for unsigned apps). Click "More info → Run anyway".
@@ -178,7 +178,7 @@ The tray menu also has "Show / hide all panels" and an "Add to context menu" qui
 | `Documents\Desktop Drawers\<name>\` | Default storage location for new folders (changeable) |
 | `HKCU\Software\Classes\…\shell\DeskDrawer` | Context-menu keys (synced with the toggle; deleted on uninstall) |
 
-- **Portable mode**: place a `config.json` next to `DeskDrawer.exe` and settings are read from / written to that file.
+- **Config file location**: always `%APPDATA%\DeskDrawer\config.json`. On launch, a missing file is created with defaults and announced via a tray balloon; an existing file is simply read.
 - **Upgrading from the old DesktopFolders**: on first run the old `%APPDATA%\DesktopFolders\config.json` is copied over automatically; no manual steps needed.
 - Command-line arguments:
   - `--data-dir <dir>`: use a specific data directory.
@@ -191,7 +191,7 @@ The tray menu also has "Show / hide all panels" and an "Add to context menu" qui
   - `--uninstall-cleanup`: delete the context-menu keys and autostart entries pointing at this exe (used by the uninstaller).
 - Only one instance per data directory; launching again brings up the existing instance's Settings window.
 - If a folder is deleted, its panel shows "folder not found" and offers one-click recreation or rebinding; if a folder is renamed, the panel follows automatically.
-- If the config file is corrupted, it is first backed up as `config.json.bad-<timestamp>` and then rebuilt.
+- If the config file is corrupted, it is first backed up as `config.json.bad-<timestamp>` and then rebuilt, also announced via a tray balloon.
 
 ## Build & Package from Source
 

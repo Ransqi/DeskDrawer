@@ -26,9 +26,9 @@
 
 | 文件 | 说明 |
 |---|---|
-| `DeskDrawer-<版本>-win-x64.zip` | 解压即用：双击其中的 `DeskDrawer.exe`，无需安装、无需 .NET 运行时；在 exe 旁边放一个 `config.json` 就是便携模式（配置不写 %APPDATA%） |
+| `DeskDrawer-<版本>-win-x64.zip` | 解压即用：双击其中的 `DeskDrawer.exe`，无需安装、无需 .NET 运行时；配置统一存放在 `%APPDATA%\DeskDrawer`，不写在程序文件夹里 |
 
-1. 运行 `DeskDrawer.exe`，首次运行会在主显示器右上角创建一个名为「常用」的示例抽屉；
+1. 运行 `DeskDrawer.exe`，首次运行会在主显示器右上角创建一个名为「常用」的示例抽屉；启动时若还没有 `config.json`，会自动在 `%APPDATA%\DeskDrawer` 创建一个并通过托盘气泡提示文件位置；
 2. 把桌面上的图标拖进抽屉——它们会被**移动**到抽屉对应的目录里，桌面上就清爽了。
 
 > Windows SmartScreen 可能会提示「已保护你的电脑」（未做代码签名的常见提示），点「更多信息 → 仍要运行」即可。
@@ -175,7 +175,7 @@
 | `文档\桌面抽屉\<名称>\` | 新建文件夹的默认存储位置（可改） |
 | `HKCU\Software\Classes\…\shell\DeskDrawer` | 右键菜单键（开关联动；卸载时删除） |
 
-- **便携模式**：在 `DeskDrawer.exe` 旁边放一个 `config.json`，配置就读写这个文件。
+- **配置文件位置**：统一放在 `%APPDATA%\DeskDrawer\config.json`。启动时若没有这个文件，会自动创建默认配置并弹托盘气泡提示位置；有则直接读取。
 - **从旧版 DesktopFolders 升级**：首次运行时自动把旧目录 `%APPDATA%\DesktopFolders\config.json` 复制过来，无需手动操作。
 - 命令行参数：
   - `--data-dir <目录>`：指定数据目录。
@@ -188,7 +188,7 @@
   - `--uninstall-cleanup`：删除右键菜单键和指向本 exe 的启动项（卸载程序用）。
 - 同一个数据目录只允许一个实例；再次启动时唤出已有实例的设置窗口。
 - 目录被删除时面板会显示「目录不存在」，可以一键重建或改绑；目录被改名时面板会自动跟随。
-- 配置文件损坏时会先备份成 `config.json.bad-<时间>`，再重建。
+- 配置文件损坏时会先备份成 `config.json.bad-<时间>`，再重建，并通过托盘气泡提示。
 
 ## 从源码构建与打包
 
