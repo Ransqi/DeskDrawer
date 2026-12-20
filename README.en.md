@@ -1,0 +1,311 @@
+# DeskDrawer
+
+> Like an Android phone's home screen, DeskDrawer gathers the icons scattered across your Windows desktop into named, resizable, collapsible "drawers" — **no need to open one: just double-click an icon inside to launch it**. Each drawer is backed by a real folder on disk, and contents stay in sync both ways.
+
+简体中文 | English
+
+![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)
+![.NET](https://img.shields.io/badge/.NET-10.0-purple)
+![Release](https://img.shields.io/github/v/release/Ransqi/DeskDrawer)
+![License](https://img.shields.io/badge/license-MIT-blue)
+![Made with GLM](https://img.shields.io/badge/Made%20with-GLM%205.4-6d5ce7)
+
+**This project was built with the [GLM 5.4](https://z.ai) large language model (Zhipu Z.ai)**: feature design, all of the C# / WPF / PowerShell code, and the automated verification scripts were written by ZCode powered by GLM 5.4.
+
+| Drawer panel | Band-select in blank area |
+|---|---|
+| <img src="docs/img/panel.png" width="520" alt="Drawer panel: dark translucent, rounded corners, double-click an icon to launch it"> | <img src="docs/img/band-select.gif" width="520" alt="Drag in the blank area of a panel to band-select multiple icons"> |
+
+| Collapsed to a small icon | Empty-drawer guide | Panel context menu |
+|---|---|---|
+| <img src="docs/img/collapsed.png" width="160" alt="When collapsed, a 2×2 preview of the first four icons is shown"> | <img src="docs/img/empty.png" width="200" alt="An empty drawer shows a dashed guide box"> | <img src="docs/img/menu.png" width="220" alt="Panel context menu"> |
+
+## Download & Install
+
+Two options:
+
+| Package | Best for | Notes |
+|---|---|---|
+| `DeskDrawer-Setup-<version>-win-x64.exe` | **Recommended, most people** | Setup wizard (silent install with `/S`); installs to `%LOCALAPPDATA%\Programs\DeskDrawer` and automatically creates Start-menu and uninstall entries |
+| `DeskDrawer-<version>-win-x64.exe` | Portable users | Self-contained single file, ready to run after extraction; place a `config.json` next to it for portable mode (settings are not written to %APPDATA%) |
+
+Neither requires the .NET runtime.
+
+1. Run the installer (or the portable `DeskDrawer.exe`). On first launch, a sample drawer named "常用" (Favorites) is created at the top-right corner of the primary display;
+2. Drag desktop icons into the drawer — they are **moved** into the drawer's backing folder, and your desktop gets tidy again.
+
+> Windows SmartScreen may show the "Windows protected your PC" prompt (typical for unsigned apps). Click "More info → Run anyway".
+
+Launching the app again (or double-clicking its tray icon) opens the Settings window. When upgrading from the old `DesktopFolders` app, settings are migrated automatically from `%APPDATA%\DesktopFolders`.
+
+**Uninstall**: Control Panel → Apps → DeskDrawer. Uninstalling automatically removes the shell context-menu entry and the autostart entry; files inside drawer folders are left untouched, and user settings are kept.
+
+## Platform Support
+
+| Platform | Status |
+|---|---|
+| Windows 10 / 11 (x64) | ✅ Supported |
+| macOS | ❌ **Not supported** |
+| Linux | ❌ Not supported |
+
+**Why macOS isn't supported**: this project is built on WPF + Win32 — desktop icon layering, mouse click-through, the tray icon, and registry-based autostart all rely on Windows-specific mechanisms, and WPF itself only runs on Windows. **Packaging from source is likewise Windows-only** (requires the .NET 10 SDK); this project cannot be compiled into a macOS app on macOS, and there are no cross-platform porting plans.
+
+## Feature Overview
+
+| What you want | How it's done |
+|---|---|
+| Gather many icons into one drawer | Rounded, translucent panels on the desktop; create as many as you like. **Drag** files, shortcuts, and folders from the desktop or Explorer **into a panel** to stow them |
+| Named areas that can grow and shrink | Right-click the title bar to rename; drag any of the 8 edges/corners to resize (sizes snap to whole icon columns); **collapse** into a small Android-style icon |
+| Start with Windows | An "auto-start with Windows" toggle writes to the current user's startup entries; no administrator rights needed |
+| Choose each drawer's storage folder | When creating a drawer, enter a name + folder (default under `Documents\Desktop Drawers\`), or bind any existing folder |
+| Cover / not cover the desktop | Each panel can be either **floating overlay** or **click-through** (panel stays visible, but clicks on blank areas fall through to the desktop) |
+| Launch without opening | Icons in a panel launch on double-click; single-click selects, Enter opens |
+| **Band-select inside panels** | Hold the left button on a panel's blank area and drag to band-select multiple icons, just like Explorer; Ctrl+A selects all, Delete batch-deletes, Enter batch-opens |
+| **Customizable drag in / drag out** | A global default plus per-panel overrides: move / copy / create shortcut / ask every time (drag in) |
+| **Shell context-menu integration** | Right-click a file / folder / blank desktop area → "DeskDrawer ▸" to stow files into a chosen drawer, create drawers, or show/hide all panels in one click |
+| Other | Light / dark / follow-system themes, tray icon, single instance, real-time folder sync, multi-monitor & high-DPI support, automatic restore after Explorer restarts |
+
+## Quick Start
+
+1. Run `DeskDrawer.exe` (see "Download & Install" above).
+2. Drag desktop icons into a drawer to stow them.
+3. Double-click an icon in the drawer to launch it.
+
+## Usage
+
+### Drawer Panels
+
+| Action | Effect |
+|---|---|
+| Drag the title bar | Move the panel |
+| Drag any edge / corner | Resize; width and height snap to whole icon columns / rows |
+| Double-click the title bar, or click `˅` in the top-right | Collapse into a small icon (a 2×2 preview of the first 4 icons + name) |
+| Double-click the collapsed icon | Expand back to the previous size |
+| Click `⋯` in the top-right | Opens the panel menu below the button (same as right-clicking the title bar) |
+| Right-click title bar / blank area | Panel menu: open in Explorer, new subfolder, paste, rename, change folder, display mode, icon size, background opacity, drag behavior, collapse, settings, remove from desktop |
+| F2 | Rename the drawer (renames the selected icon if one is selected) |
+| Ctrl + V | Paste files from the clipboard into the folder |
+
+Position, size, collapsed state, display mode, icon size, and background opacity are all saved automatically and restored on restart.
+"Remove from desktop" only removes the panel — files in the folder are **not deleted**.
+
+### Icons
+
+| Action | Effect |
+|---|---|
+| Double-click | Open (programs, files, shortcuts, folders, URL shortcuts) |
+| Single click | Select; Ctrl+click toggles multi-select, Shift+click range-selects, arrow keys move (Shift+arrow extends) |
+| Hold and drag on blank area | **Band-select** (like Explorer); hold Ctrl while dragging from blank area to add to the selection |
+| Ctrl + A | Select all |
+| Enter | Open all selected items (asks for confirmation above 10) |
+| Delete | Move all selected items to the Recycle Bin (recoverable) |
+| Right-click | Open (opens all selected) / Open file location / Rename / Delete N items / Properties (the last three change with single vs. multi-select) |
+| Drag to desktop or Explorer | Drags **all selected items** out of the panel together |
+
+### Drag & Drop Rules
+
+Drag in and drag out are both customizable: **Settings holds the global default, and each panel can override it via its own context menu under "Drag behavior ▸"**.
+
+| Direction | Global default | Hold Ctrl | Hold Shift | Hold Ctrl + Shift |
+|---|---|---|---|---|
+| Drag **into** a panel | Move (default; can be changed to copy / create shortcut / ask every time) | Copy | Move | Create shortcut |
+| Drag **out of** a panel | Copy (default; can be changed to move / create shortcut) | Copy | Move | Create shortcut |
+
+- When drag-in is "ask every time", releasing the mouse pops up a menu to choose what happens this time.
+- When drag-out is "move" and no modifier is held, dropping onto **the desktop or a file area in Explorer** is completed as a true move (the source panel cleans up the original; it still goes to the Recycle Bin). Dropping onto an ordinary program window (e.g. an editor) does not delete the original.
+- When drag-out is "create shortcut", dropping onto the desktop creates a shortcut; hold Ctrl / Shift before dragging to temporarily switch to copy / move.
+- Modifiers always take priority over panel settings: Ctrl while dragging = copy, Shift = move, Ctrl+Shift = create shortcut.
+- Dragging a URL from a browser into a panel creates a `.url` web shortcut in the folder.
+- While a drag passes over a panel, the panel shows a drop hint such as "Move to "xx"".
+- When dragging out a multi-selection, all selected items are dragged together.
+
+### Shell Context Menu
+
+After enabling "Add to context menu" in Settings (or the tray menu):
+
+| Right-click target | Menu contents |
+|---|---|
+| File / folder / desktop icon | DeskDrawer ▸ → one entry per drawer, "Move to "xx"" (follows that drawer's drag-in mode) / New folder… / Show all panels / Hide all panels / DeskDrawer settings |
+| Blank area in a folder / on the desktop | DeskDrawer ▸ → one entry per drawer, "Open "xx"" / Put this folder on the desktop / New folder… / Show all panels / Hide all panels / DeskDrawer settings |
+
+- Everything is written under the current user's registry (HKCU), **no administrator rights needed**; toggling takes effect immediately.
+- Multi-select several files and click "Move to "xx"" to merge them into a single batch move.
+- On Windows 10 the entry appears directly in the context menu; on Windows 11's new menu you must click "Show more options" (or press Shift+F10) to see it — a system limitation.
+
+### Display Modes: Overlay vs. Click-through
+
+In both modes panels stay **above the desktop icons and below normal windows**: they never cover the apps you're using, never appear in the taskbar or Alt + Tab, and never steal focus at launch. Panels remain visible even after Win + D "show desktop".
+
+- **Floating overlay**: the panel is solid; desktop icons underneath are covered and can't be clicked.
+- **Click-through**: the panel stays visible, but when the cursor is over the panel's **blank area**, clicks fall straight through to the desktop underneath (desktop icons under the blank area remain clickable). Icons, title bar, scrollbar, and resize handles respond normally.
+  When you drag files over a panel, click-through pauses automatically so files don't accidentally land on the desktop; **holding Ctrl disables click-through everywhere on the panel** — so even in click-through mode you can start a band-select from a blank area by holding Ctrl.
+
+New panels use the default mode from Settings; existing panels can be adjusted individually via their own context menu.
+
+### Themes
+
+Settings offers **Follow system / Light / Dark**. When following the system, the Settings window and all dialogs switch the moment Windows toggles its light/dark mode; the panels themselves are always dark translucent (they don't follow the theme).
+
+| Dark | Light |
+|---|---|
+| <img src="docs/img/settings-dark.png" width="420" alt="Dark settings window"> | <img src="docs/img/settings-light.png" width="420" alt="Light settings window"> |
+
+## Settings
+
+Right-click the tray icon → Settings, or launch the app again:
+
+- **Auto-start with Windows**: writes to `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; no administrator rights needed. If the app moves, the path is fixed up automatically on the next launch.
+- **Theme**: follow system / light / dark.
+- **Add to context menu**: see "Shell Context Menu" above.
+- **Drag-in mode / drag-out mode**: global defaults (each drawer can override them in its own context menu).
+- **Defaults for new folders**: default folder, display mode, icon size — only affects folders created afterwards.
+- **Show hidden and system files**: applies to all panels immediately.
+- **Folders on the desktop**: create, edit (rename / change folder), locate (briefly highlights the panel border), remove from desktop.
+
+The tray menu also has "Show / hide all panels" and an "Add to context menu" quick toggle — handy for temporarily clearing the desktop or giving demos.
+
+## Data & Configuration
+
+| Location | Notes |
+|---|---|
+| `%APPDATA%\DeskDrawer\config.json` | Panel layout, settings |
+| `%APPDATA%\DeskDrawer\log.txt` | Run log; check here when troubleshooting |
+| `Documents\Desktop Drawers\<name>\` | Default storage location for new folders (changeable) |
+| `HKCU\Software\Classes\…\shell\DeskDrawer` | Context-menu keys (synced with the toggle; deleted on uninstall) |
+
+- **Portable mode**: place a `config.json` next to `DeskDrawer.exe` and settings are read from / written to that file.
+- **Upgrading from the old DesktopFolders**: on first run the old `%APPDATA%\DesktopFolders\config.json` is copied over automatically; no manual steps needed.
+- Command-line arguments:
+  - `--data-dir <dir>`: use a specific data directory.
+  - `--autostart on|off`: only enable / disable autostart, then exit.
+  - `--add-to <folderId> <path>`: stow a file into the given drawer (used by the context menu).
+  - `--add-folder <path>`: put a folder on the desktop.
+  - `--open <folderId>`: open a drawer's folder.
+  - `--new-folder` / `--settings` / `--toggle-panels` / `--menu on|off`: the actions behind context-menu and tray entries.
+  - `--exit`: ask the running instance to save settings and exit (used before uninstalling).
+  - `--uninstall-cleanup`: delete the context-menu keys and autostart entries pointing at this exe (used by the uninstaller).
+- Only one instance per data directory; launching again brings up the existing instance's Settings window.
+- If a folder is deleted, its panel shows "folder not found" and offers one-click recreation or rebinding; if a folder is renamed, the panel follows automatically.
+- If the config file is corrupted, it is first backed up as `config.json.bad-<timestamp>` and then rebuilt.
+
+## Build & Package from Source
+
+> ⚠️ **Windows only**. WPF projects cannot be built on macOS / Linux (see "Platform Support" above).
+
+Requirements: Windows 10 / 11 + the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). The project has **no third-party NuGet dependencies** — clone and build.
+
+```powershell
+git clone https://github.com/Ransqi/DeskDrawer.git
+cd DeskDrawer
+
+dotnet build -c Debug                 # Debug build; output in bin\Debug\net10.0-windows\
+
+.\build.ps1                           # Publish to .\publish\ (framework-dependent, small)
+.\build.ps1 -SelfContained            # Self-contained single file, no runtime needed
+.\build.ps1 -Installer                # Self-contained publish + portable & installer packages in dist\
+```
+
+Publish outputs:
+
+| Command | Output | Target machine needs |
+|---|---|---|
+| `.\build.ps1` | `publish\` directory (~1 MB) | [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) installed |
+| `.\build.ps1 -SelfContained` | Single-file `publish\DeskDrawer.exe` | Nothing (runtime bundled) |
+| `.\build.ps1 -Installer` | `dist\DeskDrawer-<version>-win-x64.exe` (portable) + `dist\DeskDrawer-Setup-<version>-win-x64.exe` (installer) | Nothing |
+
+- `-Installer` writes the self-contained publish to `publish\self-contained\` (avoiding the `publish\` root, which may be locked by an older running version), names outputs after the version number inside the exe, and compiles the installer with NSIS.
+- Building the installer requires NSIS: by default it looks for `%LOCALAPPDATA%\DesktopFolders-build\nsis-3.10\nsis-3.10\makensis.exe`, and downloads it automatically when missing (SourceForge; if unreachable it falls back to the official NSIS-Tool binary package on NuGet). You can also point at an existing makensis.exe with `-NsisPath <path>`.
+- Installer silent install / uninstall: `DeskDrawer-Setup-<version>-win-x64.exe /S /D=<dir>` and `Uninstall.exe /S` (`/D=` must be the last argument and unquoted).
+- ⚠️ Publishing without arguments outputs to the `publish\` root; if an older version is still running there (files locked), the publish fails — quit the running old version first.
+
+To make a zip yourself:
+
+```powershell
+Compress-Archive -Path publish\self-contained\DeskDrawer.exe -DestinationPath DeskDrawer-win-x64.zip
+```
+
+## Automated Verification
+
+`tools\verify.ps1` launches a test instance with its own data directory (your real settings are untouched) and checks, item by item: desktop layering, click-through, folder sync, double-click launch, rename, delete, collapse, context menu, drag-resize, **band-select, drag modes, shell context-menu integration, theme switching**, the Settings window, single instance, and the autostart entry; it writes screenshots to `tools\out\`.
+
+```powershell
+dotnet build -c Debug                 # build first
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify.ps1                       # all tests
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify.ps1 -Tests zorder,hit     # selected tests
+```
+
+`tools\verify-package.ps1` verifies the dist outputs: portable launch/exit, installer silent install/uninstall (all inside temp directories and temp data directories).
+
+The mouse- and keyboard-related tests inject **real input**: before every click the script confirms the cursor really landed on the target and that the target is the test panel, and before sending keys it confirms the target window is foreground; otherwise it skips — never blind-clicking. Tests move the test panels to free areas of the desktop to avoid interfering with the windows you're using. A `SKIP` caused by occlusion is normal. Please don't touch the mouse or keyboard while tests run. Any autostart entries and context-menu registry keys the tests write are restored/deleted at the end.
+
+## Manual Acceptance Checklist (real-environment items not covered by automation)
+
+These involve real Explorer drag & drop and the shell context menu; after installing a new build, walk through them by hand:
+
+1. **Real drag-in**: drag a file from Explorer into a panel —
+   - Default (panel drag-in mode = move): the file should move from the Explorer folder into the drawer folder;
+   - Ctrl while dragging in: copy (both sides); Shift: move; Ctrl+Shift: a shortcut is created in the drawer;
+   - Set the panel's drag-in mode to "ask every time", then drag in: releasing the mouse should pop up a "Move to / Copy to / Create shortcut in" menu;
+   - Drag a URL from a browser into a panel: a `.url` shortcut should appear in the folder.
+2. **Real drag-out**: set the panel's drag-out mode to "move", then drag an icon from the panel onto the desktop or a file area in an Explorer window — the file should disappear from the drawer folder and appear at the destination (goes to the Recycle Bin, recoverable); Ctrl while dragging out leaves both sides; dropping onto an ordinary program window (e.g. Notepad) must not delete the original.
+   Set drag-out mode to "create shortcut" and drop onto the desktop: a shortcut should be created.
+3. **Shell context menu**: right-click a file / folder / blank desktop area / blank area in an Explorer folder, confirm the "DeskDrawer ▸" submenu appears, and try each entry (multi-select a few files and try "Move to "xx""; right-click a folder's blank area and try "Put this folder on the desktop"). On Windows 11, click "Show more options" first.
+4. **Installer**: double-click to install → launch → uninstall from Control Panel → confirm the context-menu and autostart entries are removed and the drawer folders and user settings (`%APPDATA%\DeskDrawer`) are kept.
+5. **Themes**: toggle Windows light/dark mode in Windows Settings; the Settings window should follow (panels stay dark translucent).
+
+## Directory Structure
+
+```
+├── App.xaml / App.xaml.cs     WPF application entry point
+├── AppHost.cs                 Startup orchestration: single instance, request queue, tray, first-run sample, panel creation
+├── Models/                    Config models (Config.cs, ItemEntry.cs)
+├── Services/
+│   ├── DesktopLayer.cs        Desktop layering: panels are always clamped just above the desktop icons
+│   ├── ConfigService.cs       Config read/write, data directory resolution (incl. legacy migration)
+│   ├── FolderWatcher.cs       Real-time folder sync (debounced)
+│   ├── FileOperations.cs      Copy / move / shortcut creation for drag & drop and paste
+│   ├── IconService.cs         System icon cache
+│   ├── AutoStartService.cs    Autostart with Windows
+│   ├── ThemeService.cs        Light / dark / follow-system themes
+│   ├── WindowTheme.cs         Dark window title bars (DWM)
+│   ├── ContextMenuService.cs  Writing and cleaning up the shell context menu (HKCU)
+│   ├── RequestQueue.cs        Command-line request queue (second instance → main instance)
+│   └── NativeMethods.cs       Win32 interop
+├── Views/                     Panel windows (incl. band-select Selection part), Settings window, dialogs
+├── Themes/                    Controls.xaml control styles + Light/Dark theme colors
+├── installer/DeskDrawer.nsi   NSIS install script
+└── tools/                     Icon generation, automated verification scripts (verify.ps1 / verify-package.ps1)
+```
+
+## Known Limitations
+
+- System icons that aren't on the filesystem — "This PC", "Recycle Bin", etc. — can't be dragged into panels directly (they aren't files); create a desktop shortcut first if you need them.
+- Renaming a drawer only changes the display name, not the folder name on disk.
+- With hundreds or thousands of files in one folder, icon loading takes a moment.
+- On Windows 11's new context menu you must click "Show more options" to see "DeskDrawer" — a system limitation (visible directly on Windows 10).
+- Dark / light themes apply only to the Settings window, dialogs, and context menus; the drawer panels on the desktop are always dark translucent.
+- The context menu is written to the current user's registry (HKCU); other users' context menus on the same system are unaffected.
+- Uninstalling does **not** delete files in drawer folders or user settings (`%APPDATA%\DeskDrawer`); delete them manually if you want a full cleanup.
+
+## Implementation Notes
+
+C# + WPF (.NET 10); the tray uses WinForms' `NotifyIcon`. No other dependencies.
+
+The most essential piece is **desktop layering**: panels are borderless layered windows that are turned into tool windows after startup (no taskbar / Alt + Tab entry, and no hidden owner). The program finds the window hosting the desktop icons (the `Progman` or `WorkerW` that contains `SHELLDLL_DefView`) and, in `WM_WINDOWPOSCHANGING`, always clamps the panel's z-order insertion to exactly one position above it — click-activation, `SetForegroundWindow`, and Win + D cannot push panels above other windows or below the desktop; a foreground-switch hook and a 250 ms poll restore the panels if the desktop window gets raised. This idea was inspired by [Rainmeter](https://github.com/rainmeter/rainmeter).
+
+"Click-through" is implemented by adding / removing `WS_EX_TRANSPARENT` on demand: when the cursor is over an icon, title bar, scrollbar, or resize handle the panel receives the mouse; over blank areas it is transparent to the mouse; holding Ctrl forces the panel to receive (so band-select works even in click-through mode).
+
+**Drag & drop between panels** uses real OLE drag & drop: when dragging out, the panel hands the selected files to the system as a `FileDrop`; if they land on another panel, that panel processes them with its own drag-in mode; if they land on Explorer / the desktop, the target only does a copy, and the "move" is completed by the data source (the original goes to the Recycle Bin). Inside a panel, pressing an icon grabs mouse capture to the list, preventing WPF ListBox's "hover-selects-while-dragging" from changing the selection along the way.
+
+**Second instance & context menu**: only one instance per data directory; context-menu commands (`--add-to` etc.) are written by the second process into a request queue (json files under `queue\`) and it exits immediately; the main instance waits 600 ms after the signal (to merge Explorer's one batch call for a multi-selection) and then processes everything together.
+
+## Acknowledgements
+
+- **[GLM 5.4](https://z.ai) (Zhipu Z.ai)** — this project, including this README, was built by ZCode powered by the GLM 5.4 large language model.
+- [Rainmeter](https://github.com/rainmeter/rainmeter) — the reference for the desktop-layer clamping idea.
+
+## License
+
+This project is open source under the [MIT license](LICENSE): anyone may freely use, copy, modify, and distribute it (including commercially), with the sole requirement of keeping the original copyright and license notice. The software is provided "as is", without warranty of any kind.
+
+**About Rainmeter**: this project only borrowed the **idea** of how [Rainmeter](https://github.com/rainmeter/rainmeter) (GPL v2) handles desktop layering — the implementation is independently written C# code using only publicly documented Win32 APIs, with none of its source copied. Under copyright law's "expression is protected, ideas are not" principle, this does not constitute a derivative work in the GPL sense, so this project is free to choose its own license.

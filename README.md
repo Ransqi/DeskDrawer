@@ -1,5 +1,7 @@
 # 桌面抽屉 DeskDrawer
 
+简体中文 | [English](README.en.md)
+
 > 像安卓手机桌面那样，把 Windows 桌面上散落的图标收进一块块有名字、可缩放、可折叠的「抽屉」里；**不用打开，双击里面的图标就能直接启动**。每个抽屉背后是一个真实的磁盘目录，内容和目录双向同步。
 
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)
