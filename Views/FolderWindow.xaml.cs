@@ -931,13 +931,28 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             allowed = DragDropEffects.Link;
         }
 
+        // 首选落放效果（CFSTR_PREFERREDDROPEFFECT，资源管理器拖拽源同款）：外壳目标（桌面/资源管理器）
+        // 读它后会自己执行真正的移动，而不是复制完等我们在下面"补全移动"删原件。复制+补删会让桌面
+        // 在极短时间内收到"新增+删除"两个 shell 通知，偶发把"此电脑/回收站"的图标布局也重排掉。
+        // 个别不理会首选效果的目标仍只肯复制时，行为退化回原样（复制 + 补删），正确性不受影响。
+        var preferred = ctrlAtStart && shiftAtStart ? DragDropEffects.Link
+            : ctrlAtStart ? DragDropEffects.Copy
+            : DragOutAction switch
+            {
+                DropAction.Move => DragDropEffects.Move,
+                DropAction.Link => DragDropEffects.Link,
+                _ => DragDropEffects.Copy,
+            };
+        var dragData = new DataObject(DataFormats.FileDrop, paths);
+        WritePreferredDropEffect(dragData, preferred);
+
         // OLE 拖放要自己接管鼠标捕获：我们的捕获不归还，DoDragDrop 会立刻中止
         ReleaseDragCapture();
         _draggingOut = true;
         DragDropEffects effect;
         try
         {
-            effect = DragDrop.DoDragDrop(ItemList, new DataObject(DataFormats.FileDrop, paths), allowed);
+            effect = DragDrop.DoDragDrop(ItemList, dragData, allowed);
         }
         finally
         {
@@ -946,8 +961,8 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         }
         ReleaseDragCapture();
 
-        // 资源管理器这类外部目标对来自其它程序的文件只负责“复制”，移动时要由数据源删除原文件。
-        // 目标自己已经删掉原文件时（例如另一个面板、回收站）这里什么都不用做。
+        // 外壳目标（桌面/资源管理器）通常已按数据里的首选效果自己执行了移动——原件已不在，
+        // 下面的过滤会得到空列表，什么都不做。个别不理会首选效果仍只肯复制的目标，才由这里补全移动。
         // 为防个别目标随意返回 Move，原文件进回收站而不是直接删除。
         var ctrlAfter = IsKeyDown(Native.VK_CONTROL);
         var shiftAfter = IsKeyDown(Native.VK_SHIFT);
@@ -961,7 +976,10 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         _selfDropHandled = false;
         if (completeToMove)
         {
-            var leftovers = dragged.Where(i => File.Exists(i.FullPath)).Select(i => i.FullPath).ToArray();
+            // File.Exists 对文件夹恒为 false：只查文件的话，文件夹拖出被目标复制后不会清理原件，
+            // 表现为复制而非移动
+            var leftovers = dragged.Where(i => File.Exists(i.FullPath) || Directory.Exists(i.FullPath))
+                .Select(i => i.FullPath).ToArray();
             if (leftovers.Length > 0)
             {
                 try
@@ -978,6 +996,15 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     }
 
     private static bool IsKeyDown(int vk) => (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
+
+    /// 拖拽数据里写入首选落放效果（Win32 DROPEFFECT：1 复制 / 2 移动 / 4 快捷方式，与 DragDropEffects 枚举同值），
+    /// 资源管理器一类的 shell 目标读它来决定自己做移动还是复制，从而省掉数据源的补删步骤。
+    private static void WritePreferredDropEffect(DataObject data, DragDropEffects effect)
+    {
+        var stream = new MemoryStream(4);
+        stream.Write(BitConverter.GetBytes((int)effect), 0, 4);
+        data.SetData("Preferred DropEffect", stream);
+    }
 
     /// Whether the cursor is over a file view of File Explorer or the desktop (walks up the parent windows looking for SHELLDLL_DefView; dragging back onto its own panel does not count).
     private static bool DroppedOnShellFileView()
