@@ -22,23 +22,20 @@
 
 ## Download & Install
 
-Two options:
+Download the zip and extract it into a folder; it contains the self-contained single-file `DeskDrawer.exe`:
 
-| Package | Best for | Notes |
-|---|---|---|
-| `DeskDrawer-Setup-<version>-win-x64.exe` | **Recommended, most people** | Setup wizard (silent install with `/S`); installs to `%LOCALAPPDATA%\Programs\DeskDrawer` and automatically creates Start-menu and uninstall entries |
-| `DeskDrawer-<version>-win-x64.zip` | Portable users | Self-contained single file, ready to run after extraction; settings live in `%APPDATA%\DeskDrawer`, never inside the program folder |
-
-Neither requires the .NET runtime.
+| File | Notes |
+|---|---|
+| `DeskDrawer-<version>-win-x64.zip` | Extract and run: double-click `DeskDrawer.exe` inside — no installation and no .NET runtime needed; settings live in `%APPDATA%\DeskDrawer`, never inside the program folder |
 
 1. Run `DeskDrawer.exe`. On first launch, a sample drawer named "常用" (Favorites) is created at the top-right corner of the primary display; if `config.json` does not exist yet, it is created under `%APPDATA%\DeskDrawer` and a tray balloon tells you where it is;
 2. Drag desktop icons into the drawer — they are **moved** into the drawer's backing folder, and your desktop gets tidy again.
 
 > Windows SmartScreen may show the "Windows protected your PC" prompt (typical for unsigned apps). Click "More info → Run anyway".
 
-Launching the app again (or double-clicking its tray icon) opens the Settings window. When upgrading from the old `DesktopFolders` app, settings are migrated automatically from `%APPDATA%\DesktopFolders`.
+Launching the app again (or double-clicking its tray icon) opens the Settings window. When upgrading from the old `DesktopFolders` app, settings are migrated automatically from `%APPDATA%\DesktopFolders`. If you previously installed the v1.2.0 setup, simply switch to the zip build; your settings carry over.
 
-**Uninstall**: Control Panel → Apps → DeskDrawer. Uninstalling automatically removes the shell context-menu entry and the autostart entry; files inside drawer folders are left untouched, and user settings are kept.
+**Uninstall**: delete the program folder. If autostart or the shell context menu is enabled, turn the corresponding switches off in the Settings window first, so no orphaned autostart entry / context-menu item is left behind; files inside drawer folders are left untouched, and user settings are kept.
 
 ## Platform Support
 
