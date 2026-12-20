@@ -90,6 +90,9 @@ public sealed class AppSettings
     public bool ShowHiddenFiles { get; set; }
     public bool PanelsVisible { get; set; } = true;
 
+    /// Whether panels snap to the edges and center lines of other panels while dragging or resizing (hold Alt to bypass).
+    public bool SnapAlign { get; set; } = true;
+
     /// UI theme: follow system / light / dark.
     public AppTheme Theme { get; set; } = AppTheme.System;
 

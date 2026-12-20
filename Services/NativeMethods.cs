@@ -10,6 +10,7 @@ public static class Native
     public const long WS_EX_TOPMOST = 0x00000008L;
     public const long WS_EX_TRANSPARENT = 0x00000020L;
     public const long WS_EX_TOOLWINDOW = 0x00000080L;
+    public const long WS_EX_NOACTIVATE = 0x08000000L;
     public const long WS_EX_APPWINDOW = 0x00040000L;
 
     public const uint SWP_NOSIZE = 0x0001;
@@ -46,6 +47,7 @@ public static class Native
     public const int VK_RBUTTON = 0x02;
     public const int VK_SHIFT = 0x10;
     public const int VK_CONTROL = 0x11;
+    public const int VK_MENU = 0x12;
 
     public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
     public const uint WINEVENT_OUTOFCONTEXT = 0;

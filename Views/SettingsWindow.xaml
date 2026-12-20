@@ -1,11 +1,11 @@
 <Window x:Class="DeskDrawer.Views.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="桌面抽屉 — 设置" Width="760" Height="640" MinWidth="680" MinHeight="560"
+        Title="桌面抽屉 — 设置" Width="760" Height="680" MinWidth="680" MinHeight="600"
         WindowStartupLocation="Manual" ResizeMode="CanResize"
         Background="{DynamicResource Theme.WindowBackground}" Foreground="{DynamicResource Theme.Text}"
         Icon="pack://application:,,,/app.ico">
-  <!-- 640 高的窗口要装下四张卡片 + 底栏，所以这里的间距都偏紧凑；
+  <!-- 680 高的窗口要装下四张卡片 + 底栏（含「对齐」开关），所以这里的间距都偏紧凑；
        “桌面上的文件夹”列表吃剩余高度，新建/编辑/定位/移除按钮压在它下面 -->
   <DockPanel Margin="14,12,14,8">
 
@@ -41,6 +41,7 @@
                       Content="添加到右键菜单（右键文件、文件夹和桌面空白处时加入「桌面抽屉」）" Click="ChkContextMenu_Click" />
           </StackPanel>
           <CheckBox x:Name="ChkHidden" Content="显示隐藏文件和系统文件" Margin="0,6,0,0" Click="ChkHidden_Click" />
+          <CheckBox x:Name="ChkSnap" Content="拖动、缩放面板时与其它面板对齐（按住 Alt 可临时关闭）" Margin="0,6,0,0" Checked="ChkSnap_Changed" Unchecked="ChkSnap_Changed" />
         </StackPanel>
       </GroupBox>
 

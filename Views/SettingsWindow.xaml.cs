@@ -47,6 +47,7 @@ public partial class SettingsWindow : Window
         CmbIcon.SelectedIndex = iconIndex < 0 ? 1 : iconIndex;
         ChkContextMenu.IsChecked = Settings.AddToContextMenu;
         ChkHidden.IsChecked = Settings.ShowHiddenFiles;
+        ChkSnap.IsChecked = Settings.SnapAlign;
     }
 
     /// Refreshes the folder list (called after a folder is created, removed, or has its settings changed elsewhere).
@@ -176,6 +177,16 @@ public partial class SettingsWindow : Window
         {
             window.ReloadItems();
         }
+    }
+
+    private void ChkSnap_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+        Settings.SnapAlign = ChkSnap.IsChecked == true;
+        App.Host.Save();
     }
 
     private FolderConfig? SelectedFolder => FolderList.SelectedItem as FolderConfig;

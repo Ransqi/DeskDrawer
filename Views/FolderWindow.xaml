@@ -17,6 +17,7 @@
       <EventSetter Event="MouseLeftButtonDown" Handler="Grip_MouseLeftButtonDown" />
       <EventSetter Event="MouseMove" Handler="Grip_MouseMove" />
       <EventSetter Event="MouseLeftButtonUp" Handler="Grip_MouseLeftButtonUp" />
+      <EventSetter Event="LostMouseCapture" Handler="Grip_LostMouseCapture" />
     </Style>
   </Window.Resources>
 

@@ -419,6 +419,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         _moving = true;
         _startMouse = MousePx(e);
         Native.GetWindowRect(_hwnd, out _startRect);
+        SnapGuideWindow.Prewarm();
         captureSource.CaptureMouse();
         e.Handled = true;
     }
@@ -430,8 +431,23 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             return;
         }
         var cur = MousePx(e);
-        Native.SetWindowPos(_hwnd, IntPtr.Zero, _startRect.Left + (cur.X - _startMouse.X), _startRect.Top + (cur.Y - _startMouse.Y),
+        var raw = new Native.RECT
+        {
+            Left = _startRect.Left + (cur.X - _startMouse.X),
+            Top = _startRect.Top + (cur.Y - _startMouse.Y),
+            Right = _startRect.Left + (cur.X - _startMouse.X) + _startRect.Width,
+            Bottom = _startRect.Top + (cur.Y - _startMouse.Y) + _startRect.Height,
+        };
+        SnapResult? snap = null;
+        if (SnapEnabled)
+        {
+            var (threshold, margin, gutter) = SnapMetrics();
+            snap = SnapEngine.Move(raw, SnapTargets(), threshold, margin, gutter);
+        }
+        var r = snap?.Rect ?? raw;
+        Native.SetWindowPos(_hwnd, IntPtr.Zero, r.Left, r.Top,
             0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+        UpdateSnapGuides(snap);
     }
 
     private void DragSource_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -442,6 +458,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         }
         _moving = false;
         Mouse.Capture(null);
+        UpdateSnapGuides(null);
         App.Host.Save();
     }
 
@@ -449,6 +466,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     {
         _moving = false;
         _resizing = false;
+        UpdateSnapGuides(null);
     }
 
     private void Grip_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -457,6 +475,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         _edge = (string)((FrameworkElement)sender).Tag;
         _startMouse = MousePx(e);
         Native.GetWindowRect(_hwnd, out _startRect);
+        SnapGuideWindow.Prewarm();
         ((UIElement)sender).CaptureMouse();
         e.Handled = true;
     }
@@ -488,7 +507,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             r.Top = _startRect.Top + dy;
         }
 
-        // 拖拽过程自由缩放（连续、不跳格），松手时再吸附到整格
+        // 拖拽过程自由缩放（连续、不跳格），边会磁吸到其它面板的边/中线；松手不做任何校正
         var (minW, minH) = MinSizePx();
         var w = Math.Max(minW, r.Width);
         var h = Math.Max(minH, r.Height);
@@ -508,7 +527,15 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         {
             r.Bottom = r.Top + h;
         }
-        Native.SetWindowPos(_hwnd, IntPtr.Zero, r.Left, r.Top, w, h, Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+        SnapResult? snap = null;
+        if (SnapEnabled)
+        {
+            var (threshold, margin, gutter) = SnapMetrics();
+            snap = SnapEngine.Resize(r, _edge, SnapTargets(), threshold, margin, gutter, minW, minH);
+            r = snap.Rect;
+        }
+        Native.SetWindowPos(_hwnd, IntPtr.Zero, r.Left, r.Top, r.Width, r.Height, Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+        UpdateSnapGuides(snap);
     }
 
     private void Grip_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -521,7 +548,14 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         // 松手不做任何尺寸校正：窗口停在松开时的真实大小（所见即所得、禁止回缩）。
         // 格子会横向拉伸铺满宽度、放不下的图标自动换行（见 IconGrid.ArrangeOverride），无需吸附。
         Mouse.Capture(null);
+        UpdateSnapGuides(null);
         App.Host.Save();
+    }
+
+    private void Grip_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        _resizing = false;
+        UpdateSnapGuides(null);
     }
 
     /// Aligns the default size of a new drawer to whole icon columns/rows (nearest).
