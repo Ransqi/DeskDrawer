@@ -23,9 +23,9 @@ namespace DeskDrawer.Views;
 /// A folder panel on the desktop. The window itself is borderless and layered transparent, and stays on the desktop layer (see DesktopLayer).
 public partial class FolderWindow : Window, INotifyPropertyChanged
 {
-    // 与 XAML 保持一致：ListBox 边距 6/0/8/6 加 1px 边框 = 16，四周阴影边距 10×2 = 20；
+    // 与 XAML 保持一致：ListBox 边距 2/0/3/6 加 1px 边框 = 7，四周阴影边距 10×2 = 20；
     // 标题栏 36 加下边距 6、上下边框 2、阴影边距 20 = 64；折叠态 88/102 再加 20（见 CollapsedMargin）
-    private const double PadWidth = 36;
+    private const double PadWidth = 27;
     private const double PadHeight = 64;
     private const double CollapsedW = 88;
     private const double CollapsedH = 102;
@@ -40,6 +40,11 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     private readonly FolderConfig _cfg;
     private readonly ObservableCollection<ItemEntry> _items = new();
     private readonly DispatcherTimer _ctTimer;
+    private readonly DispatcherTimer _scrollbarHideTimer;
+    private ScrollViewer? _hookedViewer;
+    private ScrollBar? _vScrollbar;
+    private bool _scrollbarShown;
+    private bool _scrollbarHovered;
     private IntPtr _hwnd;
     private HwndSource? _source;
     private FolderWatcher? _watcher;
@@ -79,6 +84,10 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         _ctTimer.Tick += (_, _) => ClickThroughTick();
         _bandAutoScroll = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(40) };
         _bandAutoScroll.Tick += (_, _) => BandAutoScrollTick();
+        // 悬浮滚动条：滚动时亮出，停止滚动约 1 秒后淡出
+        _scrollbarHideTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(900) };
+        _scrollbarHideTimer.Tick += (_, _) => { _scrollbarHideTimer.Stop(); FadeScrollbarOut(); };
+        ItemList.Loaded += ItemList_Loaded;
         ApplyConfig();
         StartWatcher();
     }
@@ -91,10 +100,14 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     public int IconSize => _cfg.IconSize;
 
-    public double TileWidth => _cfg.IconSize + 28;
+    public double TileWidth => TileWidthFor(_cfg.IconSize);
 
     // 图标 + 两行 16px 的名称文字 + 上下留白
-    public double TileHeight => _cfg.IconSize + 50;
+    public double TileHeight => TileHeightFor(_cfg.IconSize);
+
+    internal static double TileWidthFor(int iconSize) => iconSize + 28;
+
+    internal static double TileHeightFor(int iconSize) => iconSize + 50;
 
     public double LabelWidth => _cfg.IconSize + 20;
 
@@ -467,7 +480,10 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             r.Top = _startRect.Top + dy;
         }
 
-        var (w, h) = SnapSize(Math.Max(1, r.Width), Math.Max(1, r.Height));
+        // 拖拽过程自由缩放（连续、不跳格），松手时再吸附到整格
+        var (minW, minH) = MinSizePx();
+        var w = Math.Max(minW, r.Width);
+        var h = Math.Max(minH, r.Height);
         if (_edge.Contains('W'))
         {
             r.Left = r.Right - w;
@@ -494,19 +510,20 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             return;
         }
         _resizing = false;
+        // 松手不做任何尺寸校正：窗口停在松开时的真实大小（所见即所得、禁止回缩）。
+        // 格子会横向拉伸铺满宽度、放不下的图标自动换行（见 IconGrid.ArrangeOverride），无需吸附。
         Mouse.Capture(null);
         App.Host.Save();
     }
 
-    /// Aligns the size to a whole number of icon columns/rows, so dragging "tightens" cell by cell like the Android home screen.
-    private (int Width, int Height) SnapSize(int width, int height)
+    /// Aligns the default size of a new drawer to whole icon columns/rows (nearest).
+    internal static (int Width, int Height) SnapSize(int width, int height, double scale, double tileWidth, double tileHeight)
     {
-        var s = Scale;
-        var cols = Math.Max(1, (int)Math.Round((width - PadWidth * s) / (TileWidth * s)));
-        var rows = Math.Max(1, (int)Math.Round((height - PadHeight * s) / (TileHeight * s)));
-        // 多留 1px，避免布局取整后最后一列被挤到下一行
-        return ((int)Math.Ceiling((PadWidth + cols * TileWidth) * s) + 1,
-            (int)Math.Ceiling((PadHeight + rows * TileHeight) * s) + 1);
+        var cols = Math.Max(1, (int)Math.Round((width - PadWidth * scale) / (tileWidth * scale)));
+        var rows = Math.Max(1, (int)Math.Round((height - PadHeight * scale) / (tileHeight * scale)));
+        // 多留 1px，避免布局取整后最后一列/行被挤到下一行
+        return ((int)Math.Ceiling((PadWidth + cols * tileWidth) * scale) + 1,
+            (int)Math.Ceiling((PadHeight + rows * tileHeight) * scale) + 1);
     }
 
     private void SetCollapsed(bool collapsed)
@@ -1557,9 +1574,9 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         {
             return null;
         }
-        // 列表滚动过，格子坐标要按内容坐标算
+        // 列表滚动过，格子坐标要按内容坐标算；格子横向拉伸铺满视口，按实际格宽换算
         var p = e.GetPosition(grid);
-        var col = Math.Clamp((int)(p.X / TileWidth), 0, grid.Columns - 1);
+        var col = Math.Clamp((int)(p.X / grid.ActualCellWidth), 0, grid.Columns - 1);
         return (col, Math.Max(0, (int)(p.Y / TileHeight)));
     }
 
@@ -1567,11 +1584,84 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     private void ShowDropCell(int col, int row)
     {
         var viewer = _listScroll ??= FindScrollViewer(ItemList);
-        Canvas.SetLeft(DropCell, col * TileWidth);
+        var cellWidth = IconGridPanel?.ActualCellWidth ?? TileWidth;
+        Canvas.SetLeft(DropCell, col * cellWidth);
         Canvas.SetTop(DropCell, row * TileHeight - (viewer?.VerticalOffset ?? 0));
-        DropCell.Width = TileWidth;
+        DropCell.Width = cellWidth;
         DropCell.Height = TileHeight;
         DropCell.Visibility = Visibility.Visible;
+    }
+
+    // ---------------------------------------------------------------- 悬浮滚动条的自动隐藏
+
+    /// The overlay scrollbar is transparent and untouchable until the list scrolls; it fades out again after ~1s idle.
+    private void ItemList_Loaded(object sender, RoutedEventArgs e)
+    {
+        var viewer = _listScroll ??= FindScrollViewer(ItemList);
+        if (viewer == null || ReferenceEquals(viewer, _hookedViewer))
+        {
+            return;
+        }
+        _hookedViewer = viewer;
+        viewer.ScrollChanged += ListScroll_Changed;
+        _vScrollbar = viewer.Template?.FindName("PART_VerticalScrollBar", viewer) as ScrollBar;
+        if (_vScrollbar == null)
+        {
+            return;
+        }
+        _vScrollbar.Opacity = 0;
+        _vScrollbar.IsHitTestVisible = false;
+        // 光标停在滚动条上时保持常显（模板初始不可命中，只有亮出后才可能触发 MouseEnter）
+        _vScrollbar.MouseEnter += (_, _) =>
+        {
+            _scrollbarHovered = true;
+            _scrollbarHideTimer.Stop();
+            FadeScrollbarIn();
+        };
+        _vScrollbar.MouseLeave += (_, _) =>
+        {
+            _scrollbarHovered = false;
+            _scrollbarHideTimer.Start();
+        };
+    }
+
+    private void ListScroll_Changed(object sender, ScrollChangedEventArgs e)
+    {
+        if (e.VerticalChange != 0)
+        {
+            FadeScrollbarIn();
+            _scrollbarHideTimer.Stop();
+            _scrollbarHideTimer.Start();
+        }
+    }
+
+    private void FadeScrollbarIn()
+    {
+        if (_vScrollbar == null || _vScrollbar.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+        _scrollbarShown = true;
+        _vScrollbar.IsHitTestVisible = true;
+        _vScrollbar.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(120)));
+    }
+
+    private void FadeScrollbarOut()
+    {
+        if (_vScrollbar == null || !_scrollbarShown || _scrollbarHovered)
+        {
+            return;
+        }
+        _scrollbarShown = false;
+        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(200));
+        fade.Completed += (_, _) =>
+        {
+            if (!_scrollbarShown && _vScrollbar != null)
+            {
+                _vScrollbar.IsHitTestVisible = false;
+            }
+        };
+        _vScrollbar.BeginAnimation(OpacityProperty, fade);
     }
 
     private void Window_Drop(object sender, DragEventArgs e)

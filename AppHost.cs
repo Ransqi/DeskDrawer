@@ -446,8 +446,11 @@ namespace DeskDrawer
         {
             var scale = ScreenHelper.PrimaryScale;
             var work = ScreenHelper.PrimaryWorkArea;
-            var width = (int)Math.Ceiling(420 * scale);
-            var height = (int)Math.Ceiling(300 * scale);
+            // 默认 420×300 吸附到整格（约 5 列 × 2 行），新抽屉不留右侧空隙
+            var (width, height) = FolderWindow.SnapSize(
+                (int)Math.Ceiling(420 * scale), (int)Math.Ceiling(300 * scale), scale,
+                FolderWindow.TileWidthFor(Settings.DefaultIconSize),
+                FolderWindow.TileHeightFor(Settings.DefaultIconSize));
             var n = Config.Config.Folders.Count;
             return new FolderConfig
             {

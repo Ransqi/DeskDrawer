@@ -65,8 +65,8 @@
           <Border Height="1" VerticalAlignment="Bottom" Background="#12FFFFFF" IsHitTestVisible="False" />
         </Grid>
 
-        <!-- 右边距 8 让出滚动条，避免被缩放手柄盖住 -->
-        <views:DrawerListBox x:Name="ItemList" Grid.Row="1" Margin="6,0,8,6"
+        <!-- 左右边距收紧到原来的约 1/3；滚动条悬浮不占宽（与右缘缩放手柄约有 2px 重叠，不影响拖动） -->
+        <views:DrawerListBox x:Name="ItemList" Grid.Row="1" Margin="2,0,3,6"
                  Background="Transparent" BorderThickness="0" Padding="0"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  ScrollViewer.VerticalScrollBarVisibility="Auto"
@@ -79,6 +79,29 @@
                  LostMouseCapture="ItemList_LostMouseCapture">
           <ListBox.Resources>
             <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBar}" />
+            <!-- 悬浮滚动条：不占布局宽度，视口不因滚动条出现而变窄（列数稳定，右侧不留空隙） -->
+            <Style TargetType="ScrollViewer">
+              <Setter Property="Background" Value="Transparent" />
+              <Setter Property="Template">
+                <Setter.Value>
+                  <ControlTemplate TargetType="ScrollViewer">
+                    <Grid Background="{TemplateBinding Background}">
+                      <ScrollContentPresenter x:Name="PART_ScrollContentPresenter"
+                                              CanContentScroll="{TemplateBinding CanContentScroll}"
+                                              Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              Margin="{TemplateBinding Padding}" />
+                      <ScrollBar x:Name="PART_VerticalScrollBar" Orientation="Vertical" HorizontalAlignment="Right"
+                                 Cursor="Arrow" Style="{StaticResource ThinScrollBar}"
+                                 Opacity="0" IsHitTestVisible="False"
+                                 Minimum="0" Maximum="{TemplateBinding ScrollableHeight}"
+                                 ViewportSize="{TemplateBinding ViewportHeight}"
+                                 Value="{Binding VerticalOffset, Mode=OneWay, RelativeSource={RelativeSource TemplatedParent}}" />
+                    </Grid>
+                  </ControlTemplate>
+                </Setter.Value>
+              </Setter>
+            </Style>
           </ListBox.Resources>
           <ListBox.ItemsPanel>
             <ItemsPanelTemplate>
@@ -149,7 +172,7 @@
         </views:DrawerListBox>
 
         <!-- 框选多选的选框画在这里：和 ItemList 同一单元格、同一留白，不拦截鼠标 -->
-        <Canvas x:Name="BandLayer" Grid.Row="1" Margin="6,0,8,6" IsHitTestVisible="False" ClipToBounds="True">
+        <Canvas x:Name="BandLayer" Grid.Row="1" Margin="2,0,3,6" IsHitTestVisible="False" ClipToBounds="True">
           <!-- 拖动图标调整位置时，目标格子上的高亮框 -->
           <Border x:Name="DropCell" CornerRadius="8" Background="#1A7EB2F0" BorderBrush="#807EB2F0" BorderThickness="1"
                   Visibility="Collapsed" />
