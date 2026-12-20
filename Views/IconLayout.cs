@@ -85,16 +85,19 @@ public sealed class IconLayout
         }
     }
 
-    /// Moves icons onto the cell a drop landed on: the first one takes the cell — the icon shown there moves to the
-    /// cell the dragged one was shown on — and the following ones take the next free cells in reading order.
+    /// Moves icons onto the cell a drop landed on. The anchor (the icon the drag started on) takes the cell — the icon
+    /// shown there moves to the anchor's old cell — and the rest of the group translates with it: every icon shifts by
+    /// the same delta as the anchor, in reading order, taking the next free cell when its shifted cell is occupied.
     /// Saves the configuration.
-    public void MoveTo(IReadOnlyList<string> fileNames, int col, int row)
+    public void MoveTo(IReadOnlyList<string> fileNames, string? anchor, int col, int row)
     {
         var saved = _cfg.IconPositions ??= new Dictionary<string, IconCell>();
-        var occupant = _shown.FirstOrDefault(kv => kv.Value.Col == col && kv.Value.Row == row && !fileNames.Contains(kv.Key));
-        var hadOld = _shown.TryGetValue(fileNames[0], out var old);
+        // 锚点 = 按下的那个图标；不在拖拽集合里时退回第一个（单选拖拽两者相同）
+        var anchorName = anchor != null && fileNames.Contains(anchor) ? anchor : fileNames[0];
+        var hasAnchorOld = _shown.TryGetValue(anchorName, out var anchorOld);
 
-        // 不能动的位置 = 除了被拖的图标和被换走的那张之外，当前显示着的所有格子
+        // 不能动的位置 = 除被拖图标和目标格原占者之外，当前显示着的所有格子
+        var occupant = _shown.FirstOrDefault(kv => kv.Value.Col == col && kv.Value.Row == row && !fileNames.Contains(kv.Key));
         var taken = new HashSet<long>();
         foreach (var pair in _shown)
         {
@@ -103,36 +106,42 @@ public sealed class IconLayout
                 taken.Add((long)pair.Value.Row * Columns + pair.Value.Col);
             }
         }
-        if (occupant.Key != null && hadOld)
+
+        // 锚点先落到目标格；原占位者挪去锚点刚才的格子（锚点没有旧格就退回自动分配）
+        saved[anchorName] = new IconCell { Col = col, Row = row };
+        taken.Add((long)row * Columns + col);
+        if (occupant.Key != null)
         {
-            // 被拖图标原来的位置留给来交换的图标
-            taken.Add((long)old!.Row * Columns + old.Col);
+            if (hasAnchorOld)
+            {
+                saved[occupant.Key] = new IconCell { Col = anchorOld!.Col, Row = anchorOld.Row };
+                taken.Add((long)anchorOld.Row * Columns + anchorOld.Col);
+            }
+            else
+            {
+                saved.Remove(occupant.Key);
+            }
         }
 
-        var next = new IconCell { Col = col, Row = row };
-        foreach (var name in fileNames)
+        // 其余图标按锚点的位移整体平移（按旧格子的阅读顺序放，空位充足时组内相对位置不变）；
+        // 平移落到已占格子或负坐标时向后找空格
+        var dCol = hasAnchorOld ? col - anchorOld!.Col : 0;
+        var dRow = hasAnchorOld ? row - anchorOld!.Row : 0;
+        var rest = fileNames.Where(name => name != anchorName)
+            .Select(name => (Name: name, HasOld: _shown.TryGetValue(name, out var old), Old: old))
+            .OrderBy(t => t.HasOld ? (long)t.Old!.Row * Columns + t.Old.Col : long.MaxValue);
+        foreach (var t in rest)
         {
+            var next = t.HasOld
+                ? new IconCell { Col = Math.Max(0, t.Old!.Col + dCol), Row = Math.Max(0, t.Old!.Row + dRow) }
+                : new IconCell { Col = col, Row = row };
             while (taken.Contains((long)next.Row * Columns + next.Col))
             {
                 // 这一格有人就往后找：到行尾换行
                 Step(ref next);
             }
-            saved[name] = new IconCell { Col = next.Col, Row = next.Row };
+            saved[t.Name] = new IconCell { Col = next.Col, Row = next.Row };
             taken.Add((long)next.Row * Columns + next.Col);
-            Step(ref next);
-        }
-        if (occupant.Key != null)
-        {
-            if (hadOld)
-            {
-                // 交换：原来占着目标格子的图标去被拖图标刚才显示的位置
-                saved[occupant.Key] = new IconCell { Col = old!.Col, Row = old.Row };
-            }
-            else
-            {
-                // 被拖的图标原来没有位置：占位的那张退回去自动分配
-                saved.Remove(occupant.Key);
-            }
         }
         Version++;
         _save();

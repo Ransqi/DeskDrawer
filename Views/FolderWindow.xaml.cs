@@ -64,6 +64,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     private ItemEntry? _pressedItem;
     private ItemEntry? _collapseOnUp;
     private bool _dragStarted;
+    private string? _dragAnchor;
     private Point _dragOutOrigin;
     private bool _draggingOut;
     private bool _oleDragOver;
@@ -907,6 +908,8 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         // 拖动手势成立：单击收起（_collapseOnUp）取消，多选保持到落点
         _dragStarted = true;
         _collapseOnUp = null;
+        // 记下按下的那个图标：多选重排时它作为锚点落目标格，其余随它平移
+        _dragAnchor = Path.GetFileName(entry.FullPath);
         // 拖出的是当前选中的全部条目；一条都没选中就只拖按下处那一条
         var dragged = DragOutEntries(entry);
         var paths = dragged.Select(i => i.FullPath).ToArray();
@@ -933,6 +936,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         finally
         {
             _draggingOut = false;
+            _dragAnchor = null;
         }
         ReleaseDragCapture();
 
@@ -1712,7 +1716,8 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
                 {
                     e.Effects = EffectFor(e.AllowedEffects, DropAction.Move);
                     _rearranged = true;
-                    Layout.MoveTo(paths.Select(p => Path.GetFileName(p) ?? p).ToArray(), cell.Col, cell.Row);
+                    // 多选重排以按下的图标为锚点：它落在目标格，其余按原相对位置平移
+                    Layout.MoveTo(paths.Select(p => Path.GetFileName(p) ?? p).ToArray(), _dragAnchor, cell.Col, cell.Row);
                     IconGridPanel?.InvalidateMeasure();
                 }
                 return;
