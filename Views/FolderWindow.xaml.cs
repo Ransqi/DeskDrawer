@@ -337,7 +337,11 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         if (e.ClickCount >= 2)
         {
             e.Handled = true;
-            SetCollapsed(!_cfg.IsCollapsed);
+            // 双击标题栏：直接在资源管理器中打开存储目录。折叠改用右上角的按钮或面板菜单
+            if (Directory.Exists(_cfg.Directory))
+            {
+                ShellService.OpenFolder(_cfg.Directory);
+            }
             return;
         }
         BeginDrag(TitleBar, e);
