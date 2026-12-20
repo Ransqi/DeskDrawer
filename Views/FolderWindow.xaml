@@ -193,29 +193,78 @@
       </Grid>
     </Border>
 
-    <!-- 折叠态：安卓风格的文件夹小图标 -->
-    <Border x:Name="CollapsedView" Margin="10" CornerRadius="22" Background="#D91C1C1C" BorderThickness="1" BorderBrush="#30FFFFFF"
-            Width="124" Height="146" Visibility="Collapsed" Cursor="SizeAll"
+    <!-- 折叠态：安卓风格的文件夹小图标。玻璃质感 = 半透明深色底（ApplyConfig 里赋值）+ 顶部高光 + 左上柔光斑 + 顶缘高光线 -->
+    <Border x:Name="CollapsedView" Margin="10" CornerRadius="20" Background="#99303030" BorderThickness="1" BorderBrush="#30FFFFFF"
+            Width="88" Height="102" Visibility="Collapsed" Cursor="SizeAll"
             MouseLeftButtonDown="CollapsedView_MouseLeftButtonDown" MouseMove="DragSource_MouseMove"
             MouseLeftButtonUp="DragSource_MouseLeftButtonUp" LostMouseCapture="DragSource_LostMouseCapture"
             MouseRightButtonUp="Chrome_MouseRightButtonUp">
       <Border.Effect>
         <DropShadowEffect BlurRadius="14" ShadowDepth="2" Direction="270" Opacity="0.55" Color="Black" />
       </Border.Effect>
-      <StackPanel>
-        <Grid Width="76" Height="76" Margin="0,10,0,2">
-          <!-- 空文件夹时显示的文件夹图形 -->
-          <Path x:Name="FolderGlyph" Data="M2,14 L2,62 L74,62 L74,22 L40,22 L34,14 Z" Fill="#E6F59E0B"
-                Stretch="Uniform" Width="48" Height="48" />
-          <UniformGrid x:Name="PreviewGrid" Rows="2" Columns="2" />
-        </Grid>
-        <Grid Height="15" Margin="4,0">
-          <TextBlock x:Name="CollapsedName" Text="文件夹" Foreground="#B3000000" FontSize="11" TextAlignment="Center"
-                     TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
-          <TextBlock Text="{Binding Text, ElementName=CollapsedName}" Foreground="#F2FFFFFF" FontSize="11"
-                     TextAlignment="Center" TextTrimming="CharacterEllipsis" />
-        </Grid>
-      </StackPanel>
+      <Grid>
+        <!-- 下面三层只负责观感，不参与命中测试 -->
+        <Border CornerRadius="19" IsHitTestVisible="False">
+          <Border.Background>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+              <GradientStop Color="#3CFFFFFF" Offset="0" />
+              <GradientStop Color="#14FFFFFF" Offset="0.5" />
+              <GradientStop Color="#00FFFFFF" Offset="0.75" />
+              <GradientStop Color="#08FFFFFF" Offset="1" />
+            </LinearGradientBrush>
+          </Border.Background>
+        </Border>
+        <Ellipse Width="46" Height="26" Margin="6,2,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
+          <Ellipse.Fill>
+            <RadialGradientBrush>
+              <GradientStop Color="#40FFFFFF" Offset="0" />
+              <GradientStop Color="#00FFFFFF" Offset="1" />
+            </RadialGradientBrush>
+          </Ellipse.Fill>
+          <Ellipse.Effect>
+            <BlurEffect Radius="10" />
+          </Ellipse.Effect>
+        </Ellipse>
+        <Rectangle Height="1" Margin="10,1,10,0" VerticalAlignment="Top" IsHitTestVisible="False">
+          <Rectangle.Fill>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+              <GradientStop Color="#00FFFFFF" Offset="0" />
+              <GradientStop Color="#73FFFFFF" Offset="0.5" />
+              <GradientStop Color="#00FFFFFF" Offset="1" />
+            </LinearGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
+
+        <StackPanel>
+          <!-- 图标预览区 64x64：4×4 的 16px 小格，每个图标占 2×2，位置由 UpdatePreview 摆放 -->
+          <Grid Width="64" Height="64" Margin="0,10,0,3">
+            <!-- 空文件夹时显示的文件夹图形 -->
+            <Path x:Name="FolderGlyph" Data="M2,14 L2,62 L74,62 L74,22 L40,22 L34,14 Z" Fill="#E6F59E0B"
+                  Stretch="Uniform" Width="40" Height="40" />
+            <Grid x:Name="PreviewGrid">
+              <Grid.RowDefinitions>
+                <RowDefinition Height="16" />
+                <RowDefinition Height="16" />
+                <RowDefinition Height="16" />
+                <RowDefinition Height="16" />
+              </Grid.RowDefinitions>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="16" />
+              </Grid.ColumnDefinitions>
+            </Grid>
+          </Grid>
+          <!-- 名称：图标下方居中，超长省略 -->
+          <Grid Height="16" Margin="2,0">
+            <TextBlock x:Name="CollapsedName" Text="文件夹" Foreground="#B3000000" FontSize="11" TextAlignment="Center"
+                       TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
+            <TextBlock Text="{Binding Text, ElementName=CollapsedName}" Foreground="#F2FFFFFF" FontSize="11"
+                       TextAlignment="Center" TextTrimming="CharacterEllipsis" />
+          </Grid>
+        </StackPanel>
+      </Grid>
     </Border>
 
     <!-- 8 个方向的缩放手柄（和面板一样向内缩 10px，避开透明边距和圆角） -->

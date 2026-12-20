@@ -24,11 +24,11 @@ namespace DeskDrawer.Views;
 public partial class FolderWindow : Window, INotifyPropertyChanged
 {
     // 与 XAML 保持一致：ListBox 边距 6/0/8/6 加 1px 边框 = 16，四周阴影边距 10×2 = 20；
-    // 标题栏 36 加下边距 6、上下边框 2、阴影边距 20 = 64；折叠尺寸 104/126 各加 20
+    // 标题栏 36 加下边距 6、上下边框 2、阴影边距 20 = 64；折叠态 88/102 再加 20（见 CollapsedMargin）
     private const double PadWidth = 36;
     private const double PadHeight = 64;
-    private const double CollapsedW = 124;
-    private const double CollapsedH = 146;
+    private const double CollapsedW = 88;
+    private const double CollapsedH = 102;
     // 折叠视图四周的透明边距（XAML 里 CollapsedView 的 Margin），必须算进窗口尺寸，
     // 否则右边和下边的框线会被窗口裁掉
     private const double CollapsedMargin = 10;
@@ -270,7 +270,14 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             90);
         background.Freeze();
         Chrome.Background = background;
-        CollapsedView.Background = background;
+        // 折叠态是玻璃质感：同样跟随背景透明度，但整体更透，能看见下面的壁纸
+        var glassAlpha = (byte)Math.Round(255 * Math.Clamp(_cfg.Opacity, 0.3, 1.0) * 0.65);
+        var glass = new LinearGradientBrush(
+            Color.FromArgb(glassAlpha, 0x50, 0x50, 0x50),
+            Color.FromArgb(glassAlpha, 0x18, 0x18, 0x18),
+            90);
+        glass.Freeze();
+        CollapsedView.Background = glass;
 
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IconSize)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TileWidth)));
@@ -680,17 +687,31 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         PreviewGrid.Children.Clear();
         var first = _items.Take(4).ToList();
         FolderGlyph.Visibility = first.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var entry in first)
+        // 图标在 4×4 小格里的 (列, 行, 跨度)：1~3 个时居中摆放，不留空角
+        (int Col, int Row, int Span)[] slots = first.Count switch
         {
-            var image = new Image { Source = entry.Icon, Stretch = Stretch.Uniform, Margin = new Thickness(4) };
+            1 => new[] { (0, 0, 4) },                          // 单个图标放大后居中
+            2 => new[] { (0, 1, 2), (2, 1, 2) },               // 一行两个，垂直居中
+            3 => new[] { (0, 0, 2), (2, 0, 2), (1, 2, 2) },    // 上面两个，下面一个居中
+            _ => new[] { (0, 0, 2), (2, 0, 2), (0, 2, 2), (2, 2, 2) },
+        };
+        for (var i = 0; i < first.Count; i++)
+        {
+            var single = first.Count == 1;
+            var image = new Image { Source = first[i].Icon, Stretch = Stretch.Uniform, Margin = single ? default : new Thickness(2) };
             RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
             var cell = new Border
             {
-                CornerRadius = new CornerRadius(10),
+                CornerRadius = new CornerRadius(single ? 10 : 8),
                 Background = HoverBrush,
-                Margin = new Thickness(3),
+                Margin = single ? new Thickness(12) : new Thickness(2),
                 Child = image,
             };
+            var (col, row, span) = slots[i];
+            Grid.SetColumn(cell, col);
+            Grid.SetRow(cell, row);
+            Grid.SetColumnSpan(cell, span);
+            Grid.SetRowSpan(cell, span);
             PreviewGrid.Children.Add(cell);
         }
     }
