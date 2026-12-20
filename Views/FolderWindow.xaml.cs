@@ -60,6 +60,8 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     private Point _dragOutOrigin;
     private bool _draggingOut;
     private bool _oleDragOver;
+    // 拖的是本面板自己的条目、并且落回了本面板：只调整图标位置，不做文件操作（见 Window_Drop）
+    private bool _rearranged;
 
     private bool _transparent;
     private int _openMenus;
@@ -69,6 +71,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     public FolderWindow(FolderConfig cfg)
     {
         _cfg = cfg;
+        Layout = new IconLayout(cfg, () => App.Host.Save());
         InitializeComponent();
         DataContext = this;
         _taskbarCreatedMsg = Native.RegisterWindowMessage("TaskbarCreated");
@@ -94,6 +97,31 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     public double TileHeight => _cfg.IconSize + 50;
 
     public double LabelWidth => _cfg.IconSize + 20;
+
+    /// Grid placement of the icons (see IconGrid).
+    public IconLayout Layout { get; }
+
+    // 图标区的网格面板随 ListBox 模板创建、之后一直不变，可以缓存
+    private IconGrid? _iconGrid;
+    private IconGrid? IconGridPanel => _iconGrid ??= FindVisualChild<IconGrid>(ItemList);
+
+    private static T? FindVisualChild<T>(DependencyObject root) where T : DependencyObject
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+            {
+                return match;
+            }
+            if (FindVisualChild<T>(child) is { } nested)
+            {
+                return nested;
+            }
+        }
+        return null;
+    }
 
     /// The drag-in action in effect: falls back to the global default when the folder has no setting of its own.
     public DropAction DropInAction => _cfg.DropInAction ?? App.Host.Settings.DefaultDropAction;
@@ -586,6 +614,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
         var selectedPaths = SelectedEntries().Select(i => i.FullPath).ToHashSet();
         var old = _items.ToDictionary(i => i.FullPath);
+        Layout.Touch();
         _items.Clear();
         MissingPanel.Visibility = fresh == null ? Visibility.Visible : Visibility.Collapsed;
         if (fresh == null)
@@ -864,11 +893,14 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         // 为防个别目标随意返回 Move，原文件进回收站而不是直接删除。
         var ctrlAfter = IsKeyDown(Native.VK_CONTROL);
         var shiftAfter = IsKeyDown(Native.VK_SHIFT);
-        var completeToMove = (effect & DragDropEffects.Move) != 0
-                             || ((effect & DragDropEffects.Copy) != 0
-                                 && DragOutAction == DropAction.Move
-                                 && !ctrlAfter && !shiftAfter
-                                 && DroppedOnShellFileView());
+        // 拖回自己面板只是调整了图标位置，原文件必须原样保留
+        var completeToMove = !_rearranged
+                             && ((effect & DragDropEffects.Move) != 0
+                                 || ((effect & DragDropEffects.Copy) != 0
+                                     && DragOutAction == DropAction.Move
+                                     && !ctrlAfter && !shiftAfter
+                                     && DroppedOnShellFileView()));
+        _rearranged = false;
         if (completeToMove)
         {
             var leftovers = dragged.Where(i => File.Exists(i.FullPath)).Select(i => i.FullPath).ToArray();
@@ -975,6 +1007,11 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             {
                 File.Move(entry.FullPath, target);
             }
+            // 手动摆放的位置按文件名保存：改名后把格子挪到新名下
+            if (_cfg.IconPositions != null && _cfg.IconPositions.Remove(Path.GetFileName(entry.FullPath), out var cell))
+            {
+                _cfg.IconPositions[Path.GetFileName(target)] = cell;
+            }
         }
         catch (Exception ex)
         {
@@ -1029,6 +1066,14 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         _cfg.IconSize = pixels;
         ApplyConfig();
         ApplyBounds();
+        App.Host.Save();
+    }
+
+    private void SetAutoArrange(bool autoArrange)
+    {
+        _cfg.AutoArrange = autoArrange;
+        Layout.Touch();
+        IconGridPanel?.InvalidateMeasure();
         App.Host.Save();
     }
 
@@ -1183,6 +1228,9 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             size.Items.Add(CheckMi($"{labels[pixels]}（{pixels}px）", _cfg.IconSize == pixels, () => SetIconSize(pixels)));
         }
         menu.Items.Add(size);
+
+        // 自动排列：按名称顺序排满格子；关掉后图标保持拖放后的位置
+        menu.Items.Add(CheckMi("自动排列图标", _cfg.AutoArrange, () => SetAutoArrange(!_cfg.AutoArrange)));
 
         // 拖放方式：null = 跟随全局默认；本文件夹的设置优先于设置里的默认值
         var drop = new MenuItem { Header = "拖放方式" };
@@ -1442,7 +1490,11 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     private void Window_DragEnter(object sender, DragEventArgs e)
     {
-        if (_draggingOut || !Directory.Exists(_cfg.Directory) || (GetDragPaths(e) == null && GetDragUrl(e) == null))
+        if (_draggingOut)
+        {
+            UpdateRearrange(e);
+        }
+        else if (!Directory.Exists(_cfg.Directory) || (GetDragPaths(e) == null && GetDragUrl(e) == null))
         {
             e.Effects = DragDropEffects.None;
         }
@@ -1456,7 +1508,11 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     private void Window_DragOver(object sender, DragEventArgs e)
     {
-        if (_draggingOut || !_oleDragOver)
+        if (_draggingOut)
+        {
+            UpdateRearrange(e);
+        }
+        else if (!_oleDragOver)
         {
             e.Effects = DragDropEffects.None;
         }
@@ -1471,16 +1527,75 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     {
         _oleDragOver = false;
         DropHint.Visibility = Visibility.Collapsed;
+        DropCell.Visibility = Visibility.Collapsed;
+    }
+
+    /// While the panel's own icons are dragged over the panel itself: highlights the cell under the cursor and
+    /// accepts the drop as a rearrange (not with auto-arrange on); everywhere else the drop is refused.
+    private void UpdateRearrange(DragEventArgs e)
+    {
+        e.Effects = DragDropEffects.None;
+        DropCell.Visibility = Visibility.Collapsed;
+        if (_cfg.AutoArrange || GetDragPaths(e) is not { Length: > 0 } || CellUnder(e) is not { } cell)
+        {
+            return;
+        }
+        e.Effects = EffectFor(e.AllowedEffects, DropAction.Move);
+        ShowDropCell(cell.Col, cell.Row);
+    }
+
+    /// The grid cell under the cursor during a drag, or null when the cursor is outside the icon area.
+    private (int Col, int Row)? CellUnder(DragEventArgs e)
+    {
+        var grid = IconGridPanel;
+        if (grid == null)
+        {
+            return null;
+        }
+        var local = e.GetPosition(ItemList);
+        if (local.X < 0 || local.Y < 0 || local.X >= ItemList.ActualWidth || local.Y >= ItemList.ActualHeight)
+        {
+            return null;
+        }
+        // 列表滚动过，格子坐标要按内容坐标算
+        var p = e.GetPosition(grid);
+        var col = Math.Clamp((int)(p.X / TileWidth), 0, grid.Columns - 1);
+        return (col, Math.Max(0, (int)(p.Y / TileHeight)));
+    }
+
+    /// Draws the highlight over a grid cell (BandLayer shares the icon area's coordinates but does not scroll).
+    private void ShowDropCell(int col, int row)
+    {
+        var viewer = _listScroll ??= FindScrollViewer(ItemList);
+        Canvas.SetLeft(DropCell, col * TileWidth);
+        Canvas.SetTop(DropCell, row * TileHeight - (viewer?.VerticalOffset ?? 0));
+        DropCell.Width = TileWidth;
+        DropCell.Height = TileHeight;
+        DropCell.Visibility = Visibility.Visible;
     }
 
     private void Window_Drop(object sender, DragEventArgs e)
     {
         _oleDragOver = false;
         DropHint.Visibility = Visibility.Collapsed;
+        DropCell.Visibility = Visibility.Collapsed;
         e.Handled = true;
         try
         {
             var paths = GetDragPaths(e);
+            if (_draggingOut)
+            {
+                // 自己的条目落回自己面板 = 调整图标位置，绝不能走下面的文件操作。
+                // 记下标记：DoDragDrop 返回 Move 之后，"补全移动"那一步会把原文件送进回收站，必须跳过
+                if (paths is { Length: > 0 } && !_cfg.AutoArrange && CellUnder(e) is { } cell)
+                {
+                    e.Effects = EffectFor(e.AllowedEffects, DropAction.Move);
+                    _rearranged = true;
+                    Layout.MoveTo(paths.Select(p => Path.GetFileName(p) ?? p).ToArray(), cell.Col, cell.Row);
+                    IconGridPanel?.InvalidateMeasure();
+                }
+                return;
+            }
             if (paths is { Length: > 0 })
             {
                 var action = ResolveDropAction(e);

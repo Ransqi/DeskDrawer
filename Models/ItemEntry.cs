@@ -23,6 +23,11 @@ public sealed class ItemEntry : INotifyPropertyChanged
     public bool IsUrl { get; }
     public long LastWriteTick { get; }
 
+    /// The grid cell the icon is drawn on; assigned by the panel's layout on every pass (not persisted here).
+    public int Col { get; set; }
+
+    public int Row { get; set; }
+
     private BitmapSource? _icon;
 
     public BitmapSource? Icon

@@ -31,6 +31,14 @@ public enum AppTheme
     Dark,
 }
 
+/// A grid cell that an icon occupies in a panel (0-based column and row).
+public sealed class IconCell
+{
+    public int Col { get; set; }
+
+    public int Row { get; set; }
+}
+
 public sealed class FolderConfig
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
@@ -58,6 +66,12 @@ public sealed class FolderConfig
 
     /// Drag-out action for this folder; null = fall back to the global default (Ask is not supported).
     public DropAction? DragOutAction { get; set; }
+
+    /// Whether icons are auto-arranged in sorted order. Off (the default) = icons stay on the cells they were dragged to.
+    public bool AutoArrange { get; set; }
+
+    /// Cells of the icons in the panel, keyed by file name. Icons without an entry take the first free cell.
+    public Dictionary<string, IconCell>? IconPositions { get; set; }
 
     public string ModeText => Mode == DisplayMode.ClickThrough ? "鼠标穿透" : "悬浮遮挡";
 }
