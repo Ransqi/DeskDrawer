@@ -6,7 +6,7 @@ Unicode true
 !include "FileFunc.nsh"
 
 !define APPNAME "桌面抽屉"
-!define APPVERSION "1.5.2"
+!define APPVERSION "1.6.0"
 !define APPEXE "DeskDrawer.exe"
 !define REGUNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskDrawer"
 ; 右键菜单键：REGCTX1 是 1.1.0 及更早版本写的，其余四个是现在按右键对象分开的根键
