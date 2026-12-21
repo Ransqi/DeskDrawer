@@ -17,6 +17,10 @@ if ! dotnet run --file tools/snapcheck.cs; then
   echo "snapcheck 失败，未运行测试"
   exit 1
 fi
+if ! dotnet run --file tools/labelcheck.cs; then
+  echo "labelcheck 失败，未运行测试"
+  exit 1
+fi
 if [ $# -gt 0 ]; then
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/verify.ps1 -Tests "$1" 2>&1 | grep -vE '^\s+at |^\s*\+[A-Za-z]'
 else

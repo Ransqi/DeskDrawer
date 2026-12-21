@@ -10,7 +10,7 @@
 # 每段操作结束后把光标放回原处。
 param(
     [string]$Exe = (Join-Path $PSScriptRoot '..\bin\Debug\net10.0-windows\DeskDrawer.exe'),
-    [string]$Tests = 'zorder,hit,watch,launch,launchfile,delete,collapse,missing,rename,menu,move,resize,snap,multiselect,deskclear,dragout,dragsettings,ctxmenu,arrange,theme,settings,manage,autostart',
+    [string]$Tests = 'zorder,hit,watch,launch,launchfile,delete,collapse,missing,rename,labelrename,menu,move,resize,snap,multiselect,deskclear,dragout,dragsettings,ctxmenu,arrange,listview,theme,settings,manage,autostart',
     [switch]$KeepRunning
 )
 
@@ -937,6 +937,184 @@ function Test-Rename {
     Check ($null -ne (Window-ByTitle '测试A')) '再次重命名生效'
 }
 
+# ---------------------------------------------------------------- 测试：左键点击文件名原地重命名
+function Test-LabelRename {
+    $a = Require-Panel '测试A'
+    if ($script:Skipped) { return }
+    Move-PanelToFreeSpot $a | Out-Null
+    $dirA = Join-Path $DataRoot 'A'
+    $orig = 'long click rename test file.zzz'
+    $origPath = Join-Path $dirA $orig
+    Set-Content -Path $origPath -Value 'rename-test'
+    Start-Sleep -Milliseconds 1200
+    $el = Find-ByPrefix $a ([System.Windows.Automation.ControlType]::ListItem) 'long click'
+    if (-not $el) { Check $false '新建的长文件名条目出现在面板中'; Remove-Item $origPath -Force -ErrorAction SilentlyContinue; return }
+
+    function Label-Point($element) {
+        # 标签在格子下方：格子高 98 DIP，标签区中心约在 73 DIP（见 FolderWindow.xaml 的模板布局）
+        $r = $element.Current.BoundingRectangle
+        return @([int]($r.Left + $r.Width / 2), [int]($r.Top + $r.Height * 0.745))
+    }
+    function Edit-Count([IntPtr]$panel) {
+        return @(@(Find-Elements $panel ([System.Windows.Automation.ControlType]::Edit)) | Where-Object { -not $_.Current.IsOffscreen }).Count
+    }
+    function Selected-Count([IntPtr]$panel) {
+        $list = Find-ById $panel ([System.Windows.Automation.ControlType]::List) 'ItemList'
+        if (-not $list) { return -1 }
+        try { return $list.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection().Count }
+        catch { return -1 }
+    }
+    function Click-AtPoint([IntPtr]$panel, [int]$x, [int]$y) {
+        Invoke-WithMouse {
+            if (-not (Aim $panel $x $y)) { return }
+            Click-At $x $y
+        }
+    }
+    function Find-BlankPoint([IntPtr]$panel) {
+        # 在列表内容区里找一个不属于任何条目的点（避开标题栏、阴影边距和右侧滚动条）
+        $rp = Rect-Of $panel; $sp = Scale-Of $panel
+        $rects = @(Find-Elements $panel ([System.Windows.Automation.ControlType]::ListItem) | ForEach-Object { $_.Current.BoundingRectangle })
+        for ($dy = $rp.Height / $sp - 45; $dy -ge 55; $dy -= 12) {
+            for ($dx = 24; $dx -le $rp.Width / $sp - 30; $dx += 12) {
+                $x = [int]($rp.Left + $dx * $sp); $y = [int]($rp.Top + $dy * $sp)
+                $inside = $false
+                foreach ($rc in $rects) {
+                    if ($x -ge $rc.Left - 2 -and $x -le $rc.Right + 2 -and $y -ge $rc.Top - 2 -and $y -le $rc.Bottom + 2) { $inside = $true; break }
+                }
+                if (-not $inside) { return @($x, $y) }
+            }
+        }
+        return $null
+    }
+    function Click-Blank([IntPtr]$panel) {
+        $pt = Find-BlankPoint $panel
+        if (-not $pt) { $script:Skipped = $true; Info 'SKIP  面板里找不到空白点'; return }
+        Click-AtPoint $panel $pt[0] $pt[1]
+    }
+
+    # 1) 未选中条目：第一次左键点文件名只选中，不进入改名
+    Click-Blank $a
+    if ($script:Skipped) { Info 'SKIP  面板被遮挡，无法点击空白处'; return }
+    Start-Sleep -Milliseconds 300
+    $pt = Label-Point $el
+    Click-AtPoint $a $pt[0] $pt[1]
+    if ($script:Skipped) { Info 'SKIP  面板被遮挡，没点文件名'; return }
+    Start-Sleep -Milliseconds 600
+    Check ((Selected-Count $a) -eq 1) '第一次左键点未选中条目的文件名：只选中'
+    Check ((Edit-Count $a) -eq 0) '第一次左键点未选中条目的文件名：不出现输入框'
+    Check (Test-Path $origPath) '第一次点击后磁盘文件名未变'
+
+    # 2) 已选中条目：再点一次文件名出现原地输入框，默认只选中主文件名；Ctrl+A 输入新名回车提交
+    Start-Sleep -Milliseconds 550
+    $pt = Label-Point $el
+    Click-AtPoint $a $pt[0] $pt[1]
+    if ($script:Skipped) { Info 'SKIP  面板被遮挡，第二次点击被跳过'; Remove-Item $origPath -Force -ErrorAction SilentlyContinue; return }
+    Start-Sleep -Milliseconds 600
+    $edits = @(Find-Elements $a ([System.Windows.Automation.ControlType]::Edit))
+    Check (@($edits | Where-Object { -not $_.Current.IsOffscreen }).Count -ge 1) '再左键点一次已选中条目的文件名：出现原地重命名输入框'
+    if ($edits.Count -ge 1) {
+        $value = $edits[0].GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+        Info "输入框初始文字：$value"
+        Check ($value -like 'long click rename test file*') '输入框里是当前文件名'
+    }
+    Save-Shot $a 'labelrename-editor'
+    Check ([W]::GetForegroundWindow() -eq $a) '点击文件名后面板是前台窗口'
+    if ([W]::GetForegroundWindow() -eq $a) {
+        # 直接输入主文件名：默认只选中了主文件名（不含扩展名），输入会替换选中部分并保留扩展名
+        [void][W]::SendText('short renamed file')
+        Start-Sleep -Milliseconds 200
+        [void][W]::SendKey([W]::VkEnter)
+        Start-Sleep -Milliseconds 1200
+        Check (Test-Path (Join-Path $dirA 'short renamed file.zzz')) '输入新名称回车后磁盘上的文件被改名'
+        Check (-not (Test-Path $origPath)) '原文件名不再存在'
+        Check ($null -eq (Find-ByPrefix $a ([System.Windows.Automation.ControlType]::ListItem) 'long click')) '面板里旧名称条目消失'
+        Check ($null -ne (Find-ByPrefix $a ([System.Windows.Automation.ControlType]::ListItem) 'short renamed')) '面板里出现改名后的条目'
+        Check ((Edit-Count $a) -eq 0) '提交后原地输入框关闭'
+        Save-Shot $a 'labelrename-committed'
+    }
+
+    # 3) Esc 取消：文件名保持原样
+    $el2 = Find-ByPrefix $a ([System.Windows.Automation.ControlType]::ListItem) 'short renamed'
+    if ($el2) {
+        Click-Blank $a
+        Start-Sleep -Milliseconds 300
+        $pt = Label-Point $el2
+        Click-AtPoint $a $pt[0] $pt[1]
+        if (-not $script:Skipped) {
+            Start-Sleep -Milliseconds 650
+            $pt = Label-Point $el2
+            Click-AtPoint $a $pt[0] $pt[1]
+            if (-not $script:Skipped) {
+                Start-Sleep -Milliseconds 600
+                Check ((Edit-Count $a) -ge 1) '再次点已选中条目的文件名：输入框出现'
+                if ([W]::GetForegroundWindow() -eq $a) { [void][W]::SendKey([W]::VkEscape) }
+                Start-Sleep -Milliseconds 500
+                Check ((Edit-Count $a) -eq 0) '按 Esc 关闭输入框'
+                Check (Test-Path (Join-Path $dirA 'short renamed file.zzz')) '按 Esc 取消后磁盘文件名保持'
+            }
+        }
+    }
+
+    # 4) 失焦确认：改字后直接点空白处 → 提交改名（与资源管理器一致）
+    $el3 = Find-ByPrefix $a ([System.Windows.Automation.ControlType]::ListItem) 'short renamed'
+    if ($el3) {
+        Click-Blank $a
+        Start-Sleep -Milliseconds 300
+        $pt = Label-Point $el3
+        Click-AtPoint $a $pt[0] $pt[1]
+        if (-not $script:Skipped) {
+            Start-Sleep -Milliseconds 650
+            $pt = Label-Point $el3
+            Click-AtPoint $a $pt[0] $pt[1]
+            if (-not $script:Skipped) {
+                Start-Sleep -Milliseconds 600
+                if ((Edit-Count $a) -ge 1 -and [W]::GetForegroundWindow() -eq $a) {
+                    [void][W]::SendChord([W]::VkA)
+                    Start-Sleep -Milliseconds 150
+                    [void][W]::SendText('blur commit file.zzz')
+                    Start-Sleep -Milliseconds 200
+                    Click-Blank $a
+                    Start-Sleep -Milliseconds 1300
+                    Check (Test-Path (Join-Path $dirA 'blur commit file.zzz')) '输入名称后点击别处（失焦）自动提交改名'
+                    Check (-not (Test-Path (Join-Path $dirA 'short renamed file.zzz'))) '失焦提交后旧名称消失'
+                    Check ($null -ne (Find-ByPrefix $a ([System.Windows.Automation.ControlType]::ListItem) 'blur commit')) '面板里出现失焦提交后的条目'
+                }
+            }
+        }
+    }
+
+    # 5) 双击已选中条目的文件名仍按双击打开处理，不会停在改名框（与 Windows 桌面一致）
+    $lnk = Find-ByPrefix $a ([System.Windows.Automation.ControlType]::ListItem) '记事本'
+    if ($lnk) {
+        Click-Blank $a
+        if (-not $script:Skipped) {
+            Start-Sleep -Milliseconds 300
+            $pt = Label-Point $lnk
+            Click-AtPoint $a $pt[0] $pt[1]
+            if (-not $script:Skipped) {
+                Start-Sleep -Milliseconds 700
+                $before = @(Get-Process notepad -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+                Invoke-WithMouse {
+                    if (-not (Aim $a $pt[0] $pt[1])) { return }
+                    DoubleClick-At $pt[0] $pt[1]
+                }
+                if (-not $script:Skipped) {
+                    Start-Sleep -Milliseconds 1000
+                    Check ((Edit-Count $a) -eq 0) '双击已选中条目的文件名不会停在输入框'
+                    Check (Wait-NotepadAndClose $before) '双击已选中条目的文件名直接打开（不会误进入改名）'
+                }
+            }
+        }
+    }
+
+    # 清理测试文件
+    foreach ($name in 'long click rename test file.zzz', 'short renamed file.zzz', 'blur commit file.zzz') {
+        $path = Join-Path $dirA $name
+        if (Test-Path $path) { Remove-Item $path -Force -ErrorAction SilentlyContinue }
+    }
+    Start-Sleep -Milliseconds 900
+}
+
 # ---------------------------------------------------------------- 测试：拖动标题栏
 function Test-Move {
     $a = Require-Panel '测试A'
@@ -1836,6 +2014,239 @@ function Test-Arrange {
     Check ((Cell-Of 'a0.txt') -eq '(0,0)' -and (Cell-Of 'a1.txt') -eq '(1,0)' -and (Cell-Of 'a2.txt') -eq '(1,1)') '图标大小来回切换后手动摆放的位置都不变'
 }
 
+# ---------------------------------------------------------------- 测试：列表视图
+function Test-ListView {
+    $dir = Join-Path $DataRoot 'List'
+    if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path (Join-Path $dir '子文件夹') | Out-Null
+    foreach ($n in 'l1', 'l2', 'l3') { Set-Content -Path (Join-Path $dir "$n.txt") -Value $n }
+    (Get-Item (Join-Path $dir 'l2.txt')).LastWriteTime = [datetime]'2024-03-05 09:07:00'
+    $shell = New-Object -ComObject WScript.Shell
+    $lnk = $shell.CreateShortcut((Join-Path $dir '记事本.lnk')); $lnk.TargetPath = "$env:SystemRoot\System32\notepad.exe"; $lnk.Save()
+    & $Exe --data-dir "`"$DataRoot`"" --add-folder "`"$dir`"" | Out-Null
+    $p = Wait-Window 'List' 10000
+    Check ($p -ne [IntPtr]::Zero) '--add-folder List：出现标题为 List 的面板'
+    if ($p -eq [IntPtr]::Zero) { return }
+    Start-Sleep -Milliseconds 2500
+    $s = Scale-Of $p
+    function Folder-List { return @((Read-Config).folders | Where-Object { $_.directory -like '*\List' })[0] }
+    function Set-ListViewMode([string]$mode) {
+        # 应用已停止时直接改配置文件里的 viewMode，用来验证指定视图启动后的渲染
+        $cfg = Read-Config
+        $f = @($cfg.folders | Where-Object { $_.directory -like '*\List' })[0]
+        $f | Add-Member -NotePropertyName viewMode -NotePropertyValue $mode -Force
+        $cfg | ConvertTo-Json -Depth 8 | Set-Content -Path (Join-Path $DataRoot 'config.json') -Encoding UTF8
+    }
+    function List-Items([IntPtr]$panel) { return @(Find-Elements $panel ([System.Windows.Automation.ControlType]::ListItem)) }
+    function List-Sorted([IntPtr]$panel) {
+        $items = @(List-Items $panel)
+        return @($items | Sort-Object { [int]$_.Current.BoundingRectangle.Top })
+    }
+    function Row-Layout-Ok([IntPtr]$panel, [string]$label, [int]$min = 4) {
+        $items = @(List-Items $panel)
+        if ($items.Count -lt $min) { Check $false "${label}：找到 $min 个条目（实际 $($items.Count)）"; return $false }
+        $rs = @($items | ForEach-Object { $_.Current.BoundingRectangle })
+        $lefts = @($rs | ForEach-Object { [Math]::Round($_.Left) } | Sort-Object -Unique)
+        $sorted = @($rs | Sort-Object Top)
+        $gaps = @()
+        for ($i = 1; $i -lt $sorted.Count; $i++) { $gaps += [int]($sorted[$i].Top - $sorted[$i - 1].Top) }
+        $gapOk = $true
+        foreach ($g in $gaps) { if ([Math]::Abs($g - [int](36 * $s)) -gt 2) { $gapOk = $false } }
+        $ok = ($lefts.Count -eq 1) -and $gapOk
+        Check $ok "${label}：条目排成单列行（左侧位置数 $($lefts.Count)，行距 $($gaps -join ',')）"
+        return $ok
+    }
+    function Click-Row([IntPtr]$panel, $element) {
+        $rc = $element.Current.BoundingRectangle
+        $x = [int]($rc.Left + $rc.Width * 0.5); $y = [int]($rc.Top + $rc.Height / 2)
+        Invoke-WithMouse {
+            if (-not (Aim $panel $x $y)) { return }
+            Click-At $x $y
+        }
+    }
+    function Check-List-Order([IntPtr]$panel, [string]$label) {
+        $names = @(List-Sorted $panel | ForEach-Object { $_.Current.Name })
+        Check ($names.Count -ge 5 -and $names[0] -like '子文件夹*' -and $names[1] -like 'l1*' -and $names[2] -like 'l2*' -and $names[3] -like 'l3*') "${label}：列表按名称排序且文件夹在前（$($names -join ',')）"
+    }
+    function Check-Icon-Grid([IntPtr]$panel, [string]$label) {
+        # 图标视图一行多列（至少有两个不同的左边位置）；列数随面板宽度而定，不断言固定行号
+        $items = @(List-Items $panel)
+        $lefts = @($items | ForEach-Object { [Math]::Round($_.Current.BoundingRectangle.Left) } | Sort-Object -Unique)
+        $tops = @($items | ForEach-Object { [int]$_.Current.BoundingRectangle.Top } | Sort-Object -Unique)
+        Check ($lefts.Count -gt 1) "${label}：条目恢复图标网格排列（列数 $($lefts.Count)，行数 $($tops.Count)）"
+    }
+    function Time-Texts([IntPtr]$panel) {
+        return @(Find-Elements $panel ([System.Windows.Automation.ControlType]::Text) |
+            ForEach-Object { $_.Current.Name } |
+            Where-Object { $_ -match '^\d{4}/\d{2}/\d{2} \d{2}:\d{2}$' })
+    }
+    function Check-Modified-Times([IntPtr]$panel, [string]$label) {
+        $times = @(Time-Texts $panel)
+        $items = @(List-Items $panel)
+        Check ($times.Count -ge $items.Count) "${label}：每个条目都显示修改时间（$($times.Count) / $($items.Count)）"
+        Check ($times -contains '2024/03/05 09:07') "${label}：显示条目的本地修改时间（2024/03/05 09:07）"
+    }
+
+    # 1) 默认图标视图
+    $cfg0 = Folder-List
+    Check ($null -eq $cfg0.viewMode -or $cfg0.viewMode -eq 'Icon') '新建面板默认是图标视图'
+
+    $script:Skipped = $false
+    $free = Move-PanelToFreeSpot $p
+    if ($free -and -not $script:Skipped) {
+        # ---- 桌面有空闲位置：走真实鼠标交互（菜单切换、改名、双击、拖拽、重启） ----
+        $menu = Open-TitleMenu $p
+        if ($script:Skipped -or $menu -eq [IntPtr]::Zero) { return }
+        Check (Invoke-SubMenuItem $menu '视图' '列表') '菜单：视图 → 列表'
+        Start-Sleep -Milliseconds 1000
+        Check ((Folder-List).viewMode -eq 'List') "视图切换为列表并保存（实际 $((Folder-List).viewMode)）"
+        Save-Shot $p 'listview'
+        $rowOk = Row-Layout-Ok $p '列表视图'
+        if (-not $rowOk) { return }
+        Check-List-Order $p '列表视图'
+        Check-Modified-Times $p '列表视图'
+
+        # 行内原地改名：第一次点击只选中，再点进入输入框，输入新名回车提交（与图标视图一致）
+        $el = Find-ByPrefix $p ([System.Windows.Automation.ControlType]::ListItem) 'l1'
+        if ($el) {
+            Click-Row $p $el
+            if (-not $script:Skipped) {
+                Start-Sleep -Milliseconds 500
+                $list = Find-ById $p ([System.Windows.Automation.ControlType]::List) 'ItemList'
+                $sel = $list.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
+                Check ($sel.Count -eq 1 -and $sel[0].Current.Name -like 'l1*') '列表视图：点一下条目只选中'
+                $edits = @(Find-Elements $p ([System.Windows.Automation.ControlType]::Edit) | Where-Object { -not $_.Current.IsOffscreen })
+                Check ($edits.Count -eq 0) '列表视图：第一次点击不出现输入框'
+                Start-Sleep -Milliseconds 550
+                Click-Row $p $el
+                if (-not $script:Skipped) {
+                    Start-Sleep -Milliseconds 600
+                    $edits = @(Find-Elements $p ([System.Windows.Automation.ControlType]::Edit) | Where-Object { -not $_.Current.IsOffscreen })
+                    Check ($edits.Count -ge 1) '列表视图：再点一次已选中条目出现原地改名输入框'
+                    if ($edits.Count -ge 1 -and [W]::GetForegroundWindow() -eq $p) {
+                        [void][W]::SendText('renamed row')
+                        Start-Sleep -Milliseconds 200
+                        [void][W]::SendKey([W]::VkEnter)
+                        Start-Sleep -Milliseconds 1200
+                        Check (Test-Path (Join-Path $dir 'renamed row.txt')) '列表视图：输入新名称回车后磁盘文件被改名'
+                        Check ($null -ne (Find-ByPrefix $p ([System.Windows.Automation.ControlType]::ListItem) 'renamed row')) '列表视图：改名后条目立即更新'
+                    }
+                }
+            }
+        }
+
+        # 双击行打开（记事本快捷方式）
+        $lnkEl = Find-ByPrefix $p ([System.Windows.Automation.ControlType]::ListItem) '记事本'
+        if ($lnkEl) {
+            $before = @(Get-Process notepad -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+            $rc = $lnkEl.Current.BoundingRectangle
+            $x = [int]($rc.Left + $rc.Width * 0.5); $y = [int]($rc.Top + $rc.Height / 2)
+            Invoke-WithMouse {
+                if (-not (Aim $p $x $y)) { return }
+                DoubleClick-At $x $y
+            }
+            if (-not $script:Skipped) {
+                Start-Sleep -Milliseconds 500
+                Check (Wait-NotepadAndClose $before) '列表视图：双击行直接打开'
+            }
+        }
+
+        # 把 l3 行拖到“子文件夹”行上 = 移入该子文件夹
+        $from = Find-ByPrefix $p ([System.Windows.Automation.ControlType]::ListItem) 'l3'
+        $to = Find-ByPrefix $p ([System.Windows.Automation.ControlType]::ListItem) '子文件夹'
+        if ($from -and $to) {
+            $rf = $from.Current.BoundingRectangle; $rt = $to.Current.BoundingRectangle
+            $sx = [int]($rf.Left + $rf.Width / 2); $sy = [int]($rf.Top + $rf.Height / 2)
+            $ex = [int]($rt.Left + $rt.Width / 2); $ey = [int]($rt.Top + $rt.Height / 2)
+            Invoke-WithMouse {
+                if (-not (Aim $p $sx $sy)) { return }
+                [void][W]::SendMouse($ex, $ey, 0); Start-Sleep -Milliseconds 250
+                $now = New-Object W+POINT; [void][W]::GetCursorPos([ref]$now)
+                if ([Math]::Abs($now.X - $ex) -gt 3 -or [Math]::Abs($now.Y - $ey) -gt 3) { $script:Skipped = $true; Info 'SKIP  光标没有落到目标位置'; return }
+                [void][W]::SendMouse($sx, $sy, [W]::MouseLeftDown); Start-Sleep -Milliseconds 150
+                for ($i = 1; $i -le 10; $i++) {
+                    [void][W]::SendMouse(($sx + [int](($ex - $sx) * $i / 10)), ($sy + [int](($ey - $sy) * $i / 10)), 0)
+                    Start-Sleep -Milliseconds 60
+                }
+                Start-Sleep -Milliseconds 400
+                [void][W]::SendMouse($ex, $ey, [W]::MouseLeftUp)
+            }
+            if (-not $script:Skipped) {
+                Start-Sleep -Milliseconds 1500
+                Check (Test-Path (Join-Path $dir '子文件夹\l3.txt')) '列表视图：把条目拖到子文件夹行上会移入该子文件夹'
+                Check ($null -eq (Find-ByPrefix $p ([System.Windows.Automation.ControlType]::ListItem) 'l3')) '列表视图：移入后根目录条目消失'
+            }
+        }
+
+        # 重启后仍是列表视图
+        Stop-App
+        $script:Proc = Start-App
+        Start-Sleep -Milliseconds 1800
+        $p = Wait-Window 'List' 8000
+        Check ($p -ne [IntPtr]::Zero) '重启后列表面板仍在'
+        if ($p -eq [IntPtr]::Zero) { return }
+        Move-PanelToFreeSpot $p | Out-Null
+        Check ((Folder-List).viewMode -eq 'List') '重启后视图模式仍是列表'
+        $rowOk = Row-Layout-Ok $p '重启后的列表视图'
+        Save-Shot $p 'listview-restart'
+
+        # 切回图标视图：配置保存，条目恢复网格排列（同一行）
+        $menu = Open-TitleMenu $p
+        if ($script:Skipped -or $menu -eq [IntPtr]::Zero) { return }
+        Check (Invoke-SubMenuItem $menu '视图' '图标') '菜单：视图 → 图标'
+        Start-Sleep -Milliseconds 1000
+        Check ((Folder-List).viewMode -eq 'Icon') "视图切回图标并保存（实际 $((Folder-List).viewMode)）"
+        Check-Icon-Grid $p '切回图标视图'
+        Save-Shot $p 'listview-back-to-icon'
+        return
+    }
+
+    # ---- 桌面被其它窗口占满（真实鼠标测试会 SKIP）：改用配置预置验证列表视图的启动渲染与持久化 ----
+    Info 'SKIP  桌面没有空闲位置（面板被遮挡），跳过真实鼠标交互；改用配置预置验证列表视图'
+    Stop-App
+    Set-ListViewMode 'List'
+    $script:Proc = Start-App
+    Start-Sleep -Milliseconds 2000
+    $p = Wait-Window 'List' 8000
+    Check ($p -ne [IntPtr]::Zero) '重启后列表面板仍在'
+    if ($p -eq [IntPtr]::Zero) { return }
+    $s = Scale-Of $p
+    Check ((Folder-List).viewMode -eq 'List') '列表视图模式写入配置并读回'
+    Save-Shot $p 'listview'
+    $rowOk = Row-Layout-Ok $p '列表视图（配置为 List 启动）'
+    if ($rowOk) {
+        Check-List-Order $p '列表视图（配置为 List 启动）'
+    }
+    Check-Modified-Times $p '列表视图（配置为 List 启动）'
+    # 列表模板的条目容器支持 UIA 选择（SelectionItemPattern）
+    $el = Find-ByPrefix $p ([System.Windows.Automation.ControlType]::ListItem) 'l1'
+    if ($el) {
+        try {
+            $el.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+            Start-Sleep -Milliseconds 300
+            $list = Find-ById $p ([System.Windows.Automation.ControlType]::List) 'ItemList'
+            $sel = $list.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
+            Check ($sel.Count -eq 1 -and $sel[0].Current.Name -like 'l1*') '列表视图：条目容器可正常选中'
+            Save-Shot $p 'listview-selected'
+        }
+        catch {
+            Check $false "列表视图：条目容器可正常选中（$($_.Exception.Message)）"
+        }
+    }
+    # 配置改回图标视图并重启：条目恢复网格排列
+    Stop-App
+    Set-ListViewMode 'Icon'
+    $script:Proc = Start-App
+    Start-Sleep -Milliseconds 2000
+    $p = Wait-Window 'List' 8000
+    Check ($p -ne [IntPtr]::Zero) '再次重启后图标视图下面板仍在'
+    if ($p -eq [IntPtr]::Zero) { return }
+    Check ((Folder-List).viewMode -eq 'Icon') '图标视图模式写入配置并读回'
+    Check-Icon-Grid $p '重启后的图标视图'
+    Check ((@(Time-Texts $p)).Count -eq 0) '图标视图不显示修改时间列'
+    Save-Shot $p 'listview-back-to-icon'
+}
+
 # ---------------------------------------------------------------- 测试：单实例与设置窗口
 function Test-Settings {
     Start-Process -FilePath $Exe -ArgumentList "--data-dir `"$DataRoot`"" | Out-Null
@@ -2125,6 +2536,7 @@ try {
             'collapse' { Test-Collapse }
             'missing' { Test-Missing }
             'rename' { Test-Rename }
+            'labelrename' { Test-LabelRename }
             'menu' { Test-Menu }
             'move' { Test-Move }
             'resize' { Test-Resize }
@@ -2135,6 +2547,7 @@ try {
             'dragsettings' { Test-DragSettings }
             'ctxmenu' { Test-CtxMenu }
             'arrange' { Test-Arrange }
+            'listview' { Test-ListView }
             'settings' { Test-Settings }
             'theme' { Test-Theme }
             'manage' { Test-Manage }
