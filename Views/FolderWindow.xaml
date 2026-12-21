@@ -19,6 +19,185 @@
       <EventSetter Event="MouseLeftButtonUp" Handler="Grip_MouseLeftButtonUp" />
       <EventSetter Event="LostMouseCapture" Handler="Grip_LostMouseCapture" />
     </Style>
+
+    <!-- ============ 图标视图（默认）：每个图标占一个格子，位置由 IconLayout 决定（可以拖到任意格子） ============ -->
+    <ItemsPanelTemplate x:Key="IconViewPanel">
+      <views:IconGrid CellWidth="{Binding TileWidth}" CellHeight="{Binding TileHeight}" Layout="{Binding Layout}" />
+    </ItemsPanelTemplate>
+
+    <Style x:Key="IconViewItemStyle" TargetType="ListBoxItem">
+      <Setter Property="Foreground" Value="#F2FFFFFF" />
+      <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+      <!-- 自动化名称用显示名，读屏软件和 UI 自动化读到的就是文件名而不是类型名 -->
+      <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName}" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="Bd" Background="Transparent" CornerRadius="8" BorderThickness="1"
+                    BorderBrush="Transparent" Padding="0,7,0,3">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="#14FFFFFF" />
+              </Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="#2A7EB2F0" />
+                <Setter TargetName="Bd" Property="BorderBrush" Value="#5C7EB2F0" />
+              </Trigger>
+              <MultiTrigger>
+                <MultiTrigger.Conditions>
+                  <Condition Property="IsSelected" Value="True" />
+                  <Condition Property="IsMouseOver" Value="True" />
+                </MultiTrigger.Conditions>
+                <Setter TargetName="Bd" Property="Background" Value="#337EB2F0" />
+              </MultiTrigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <!-- 被剪切（Ctrl+X）的条目呈半透明，与资源管理器一致 -->
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding IsCut}" Value="True">
+          <Setter Property="Opacity" Value="0.45" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+
+    <DataTemplate x:Key="IconViewItemTemplate">
+      <StackPanel Width="{Binding LabelWidth, RelativeSource={RelativeSource AncestorType=Window}}"
+                  ToolTip="{Binding DisplayName}">
+        <Grid Width="{Binding IconDisplaySize, RelativeSource={RelativeSource AncestorType=Window}}"
+              Height="{Binding IconDisplaySize, RelativeSource={RelativeSource AncestorType=Window}}">
+          <Border x:Name="Placeholder" CornerRadius="6" Background="#1FFFFFFF" Visibility="Collapsed" />
+          <Image Source="{Binding Icon}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+        </Grid>
+        <!-- 名称最多两行：按 Windows 桌面图标标题的折行规则预先分好行（见 IconLabelLayout）；
+             下面一层深色向下偏 1px 当描影，上面一层正常显示 -->
+        <Grid x:Name="LabelArea" Height="32" Margin="0,5,0,0" Background="Transparent">
+          <Grid x:Name="NameDisplay">
+            <TextBlock Text="{Binding LabelText}" Foreground="#B3000000" TextAlignment="Center"
+                       FontFamily="{Binding LabelFontFamily, RelativeSource={RelativeSource AncestorType=Window}}"
+                       FontSize="{Binding LabelFontSize, RelativeSource={RelativeSource AncestorType=Window}}"
+                       FontWeight="{Binding LabelFontWeight, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="NoWrap" LineHeight="16" LineStackingStrategy="BlockLineHeight" Margin="0,1,0,0" />
+            <TextBlock Text="{Binding LabelText}" Foreground="#F2FFFFFF" TextAlignment="Center"
+                       FontFamily="{Binding LabelFontFamily, RelativeSource={RelativeSource AncestorType=Window}}"
+                       FontSize="{Binding LabelFontSize, RelativeSource={RelativeSource AncestorType=Window}}"
+                       FontWeight="{Binding LabelFontWeight, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="NoWrap" LineHeight="16" LineStackingStrategy="BlockLineHeight" />
+          </Grid>
+          <!-- 原地重命名输入框（Windows 桌面同款白底黑字）：Enter 确认、Esc 取消、失焦确认 -->
+          <TextBox x:Name="NameEditor" Visibility="Collapsed" Height="20" MinHeight="0" VerticalAlignment="Top"
+                   Text="{Binding EditName, UpdateSourceTrigger=PropertyChanged}"
+                   Background="White" Foreground="#FF1A1A1A" BorderBrush="#FF7EB2F0" BorderThickness="1"
+                   CaretBrush="#FF1A1A1A" SelectionBrush="#FF0078D4"
+                   FontFamily="{Binding LabelFontFamily, RelativeSource={RelativeSource AncestorType=Window}}"
+                   FontSize="{Binding LabelFontSize, RelativeSource={RelativeSource AncestorType=Window}}"
+                   Padding="1,0" VerticalContentAlignment="Center" TextAlignment="Left"
+                   PreviewKeyDown="NameEditor_PreviewKeyDown"
+                   LostKeyboardFocus="NameEditor_LostKeyboardFocus" />
+        </Grid>
+      </StackPanel>
+      <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding Icon}" Value="{x:Null}">
+          <Setter TargetName="Placeholder" Property="Visibility" Value="Visible" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding IsEditing}" Value="True">
+          <Setter TargetName="NameDisplay" Property="Visibility" Value="Collapsed" />
+          <Setter TargetName="NameEditor" Property="Visibility" Value="Visible" />
+        </DataTrigger>
+      </DataTemplate.Triggers>
+    </DataTemplate>
+
+    <!-- ============ 列表视图：单列行，小图标 + 文件名 + 修改时间，始终按名称顺序（文件夹在前） ============ -->
+    <ItemsPanelTemplate x:Key="ListViewPanel">
+      <StackPanel />
+    </ItemsPanelTemplate>
+
+    <Style x:Key="ListViewItemStyle" TargetType="ListBoxItem">
+      <Setter Property="Foreground" Value="#F2FFFFFF" />
+      <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+      <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName}" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="Bd" Background="Transparent" CornerRadius="6" BorderThickness="1"
+                    BorderBrush="Transparent" Margin="4,1,5,1" Padding="0">
+              <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="#14FFFFFF" />
+              </Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="#2A7EB2F0" />
+                <Setter TargetName="Bd" Property="BorderBrush" Value="#5C7EB2F0" />
+              </Trigger>
+              <MultiTrigger>
+                <MultiTrigger.Conditions>
+                  <Condition Property="IsSelected" Value="True" />
+                  <Condition Property="IsMouseOver" Value="True" />
+                </MultiTrigger.Conditions>
+                <Setter TargetName="Bd" Property="Background" Value="#337EB2F0" />
+              </MultiTrigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding IsCut}" Value="True">
+          <Setter Property="Opacity" Value="0.45" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+
+    <DataTemplate x:Key="ListViewItemTemplate">
+      <Grid Height="34" Background="Transparent" ToolTip="{Binding DisplayName}">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="34" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" MinWidth="122" />
+        </Grid.ColumnDefinitions>
+        <Grid Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+          <Border x:Name="Placeholder" CornerRadius="4" Background="#1FFFFFFF" Visibility="Collapsed" />
+          <Image Source="{Binding Icon}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+        </Grid>
+        <!-- 文件名单行显示，超长省略；LabelArea 同时承载原地重命名输入框（交互与图标视图一致） -->
+        <Grid x:Name="LabelArea" Grid.Column="1" Margin="0,0,6,0" VerticalAlignment="Center" Background="Transparent">
+          <Grid x:Name="NameDisplay">
+            <TextBlock Text="{Binding DisplayName}" Foreground="#F2FFFFFF" VerticalAlignment="Center"
+                       FontFamily="{Binding LabelFontFamily, RelativeSource={RelativeSource AncestorType=Window}}"
+                       FontSize="{Binding LabelFontSize, RelativeSource={RelativeSource AncestorType=Window}}"
+                       FontWeight="{Binding LabelFontWeight, RelativeSource={RelativeSource AncestorType=Window}}"
+                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+          </Grid>
+          <TextBox x:Name="NameEditor" Visibility="Collapsed" Height="22" MinHeight="0"
+                   Text="{Binding EditName, UpdateSourceTrigger=PropertyChanged}"
+                   Background="White" Foreground="#FF1A1A1A" BorderBrush="#FF7EB2F0" BorderThickness="1"
+                   CaretBrush="#FF1A1A1A" SelectionBrush="#FF0078D4"
+                   FontFamily="{Binding LabelFontFamily, RelativeSource={RelativeSource AncestorType=Window}}"
+                   FontSize="{Binding LabelFontSize, RelativeSource={RelativeSource AncestorType=Window}}"
+                   Padding="2,0" VerticalContentAlignment="Center" TextAlignment="Left"
+                   PreviewKeyDown="NameEditor_PreviewKeyDown"
+                   LostKeyboardFocus="NameEditor_LostKeyboardFocus" />
+        </Grid>
+        <TextBlock Grid.Column="2" Text="{Binding ModifiedText}" Foreground="#99FFFFFF" VerticalAlignment="Center"
+                   TextAlignment="Right" Margin="10,0,10,0"
+                   FontFamily="{Binding LabelFontFamily, RelativeSource={RelativeSource AncestorType=Window}}"
+                   FontSize="{Binding LabelFontSize, RelativeSource={RelativeSource AncestorType=Window}}"
+                   TextWrapping="NoWrap" />
+      </Grid>
+      <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding Icon}" Value="{x:Null}">
+          <Setter TargetName="Placeholder" Property="Visibility" Value="Visible" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding IsEditing}" Value="True">
+          <Setter TargetName="NameDisplay" Property="Visibility" Value="Collapsed" />
+          <Setter TargetName="NameEditor" Property="Visibility" Value="Visible" />
+        </DataTrigger>
+      </DataTemplate.Triggers>
+    </DataTemplate>
   </Window.Resources>
 
   <Grid x:Name="Root">
@@ -104,83 +283,11 @@
               </Setter>
             </Style>
           </ListBox.Resources>
-          <ListBox.ItemsPanel>
-            <ItemsPanelTemplate>
-              <!-- 每个图标占一个格子，位置由 IconLayout 决定（可以拖到任意格子） -->
-              <views:IconGrid CellWidth="{Binding TileWidth}" CellHeight="{Binding TileHeight}" Layout="{Binding Layout}" />
-            </ItemsPanelTemplate>
-          </ListBox.ItemsPanel>
-          <ListBox.ItemContainerStyle>
-            <Style TargetType="ListBoxItem">
-              <Setter Property="Foreground" Value="#F2FFFFFF" />
-              <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-              <!-- 自动化名称用显示名，读屏软件和 UI 自动化读到的就是文件名而不是类型名 -->
-              <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName}" />
-              <Setter Property="Template">
-                <Setter.Value>
-                  <ControlTemplate TargetType="ListBoxItem">
-                    <Border x:Name="Bd" Background="Transparent" CornerRadius="8" BorderThickness="1"
-                            BorderBrush="Transparent" Padding="0,7,0,3">
-                      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <ControlTemplate.Triggers>
-                      <Trigger Property="IsMouseOver" Value="True">
-                        <Setter TargetName="Bd" Property="Background" Value="#14FFFFFF" />
-                      </Trigger>
-                      <Trigger Property="IsSelected" Value="True">
-                        <Setter TargetName="Bd" Property="Background" Value="#2A7EB2F0" />
-                        <Setter TargetName="Bd" Property="BorderBrush" Value="#5C7EB2F0" />
-                      </Trigger>
-                      <MultiTrigger>
-                        <MultiTrigger.Conditions>
-                          <Condition Property="IsSelected" Value="True" />
-                          <Condition Property="IsMouseOver" Value="True" />
-                        </MultiTrigger.Conditions>
-                        <Setter TargetName="Bd" Property="Background" Value="#337EB2F0" />
-                      </MultiTrigger>
-                    </ControlTemplate.Triggers>
-                  </ControlTemplate>
-                </Setter.Value>
-              </Setter>
-              <!-- 被剪切（Ctrl+X）的条目呈半透明，与资源管理器一致 -->
-              <Style.Triggers>
-                <DataTrigger Binding="{Binding IsCut}" Value="True">
-                  <Setter Property="Opacity" Value="0.45" />
-                </DataTrigger>
-              </Style.Triggers>
-            </Style>
-          </ListBox.ItemContainerStyle>
-          <ListBox.ItemTemplate>
-            <DataTemplate>
-              <StackPanel Width="{Binding LabelWidth, RelativeSource={RelativeSource AncestorType=Window}}"
-                          ToolTip="{Binding DisplayName}">
-                <Grid Width="{Binding IconDisplaySize, RelativeSource={RelativeSource AncestorType=Window}}"
-                      Height="{Binding IconDisplaySize, RelativeSource={RelativeSource AncestorType=Window}}">
-                  <Border x:Name="Placeholder" CornerRadius="6" Background="#1FFFFFFF" Visibility="Collapsed" />
-                  <Image Source="{Binding Icon}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
-                </Grid>
-                <!-- 名称最多两行：下面一层深色向下偏 1px 当描影，上面一层正常显示 -->
-                <Grid Height="32" Margin="0,5,0,0">
-                  <TextBlock Text="{Binding DisplayName}" Foreground="#B3000000" FontSize="12" TextAlignment="Center"
-                             TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="16"
-                             LineStackingStrategy="BlockLineHeight" Margin="0,1,0,0" />
-                  <TextBlock Text="{Binding DisplayName}" Foreground="#F2FFFFFF" FontSize="12" TextAlignment="Center"
-                             TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="16"
-                             LineStackingStrategy="BlockLineHeight" />
-                </Grid>
-              </StackPanel>
-              <DataTemplate.Triggers>
-                <DataTrigger Binding="{Binding Icon}" Value="{x:Null}">
-                  <Setter TargetName="Placeholder" Property="Visibility" Value="Visible" />
-                </DataTrigger>
-              </DataTemplate.Triggers>
-            </DataTemplate>
-          </ListBox.ItemTemplate>
         </views:DrawerListBox>
 
         <!-- 框选多选的选框画在这里：和 ItemList 同一单元格、同一留白，不拦截鼠标 -->
         <Canvas x:Name="BandLayer" Grid.Row="1" Margin="2,0,3,6" IsHitTestVisible="False" ClipToBounds="True">
-          <!-- 拖动图标调整位置时，目标格子上的高亮框 -->
+          <!-- 拖放落点高亮：图标视图高亮目标格子，列表视图高亮目标行 -->
           <Border x:Name="DropCell" CornerRadius="8" Background="#1A7EB2F0" BorderBrush="#807EB2F0" BorderThickness="1"
                   Visibility="Collapsed" />
         </Canvas>

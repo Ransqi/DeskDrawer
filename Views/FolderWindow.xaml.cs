@@ -64,6 +64,9 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     private ItemEntry? _pressedItem;
     private ItemEntry? _collapseOnUp;
+    private bool _renameOnUp;
+    private ItemEntry? _editingItem;
+    private long _editorOpenedAt;
     private bool _dragStarted;
     private string? _dragAnchor;
     private Point _dragOutOrigin;
@@ -120,6 +123,18 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     public double LabelWidth => _cfg.IconSize + 20;
 
+    /// Whether the panel shows entries as a compact single-column list instead of the icon grid.
+    public bool IsListView => _cfg.ViewMode == ViewMode.List;
+
+    private readonly IconLabelFont _labelFont = IconLabelFont.SystemIconTitle();
+
+    /// 文件名使用的字体与 Windows 桌面图标标题一致（系统图标标题字体），折行也按它测量。
+    public FontFamily LabelFontFamily => _labelFont.FontFamily;
+
+    public double LabelFontSize => _labelFont.SizeDip;
+
+    public FontWeight LabelFontWeight => _labelFont.Weight;
+
     // Windows 桌面的图标档位（32/48/96/256）是物理像素，不随显示缩放变化；WPF 按 DIP 渲染会乘上
     // 缩放倍数（125% 时 48 DIP 画成 60 物理像素）。除以当前缩放，让图标在屏幕上始终是设定值的
     // 物理像素，与桌面图标一致；图标位图本身也是按物理像素请求的，正好 1:1 不缩放。
@@ -128,9 +143,9 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     /// Grid placement of the icons (see IconGrid).
     public IconLayout Layout { get; }
 
-    // 图标区的网格面板随 ListBox 模板创建、之后一直不变，可以缓存
+    // 图标区的网格面板随 ListBox 模板创建，切换视图时会重建（见 ApplyViewMode），所以缓存要在切换时清空
     private IconGrid? _iconGrid;
-    private IconGrid? IconGridPanel => _iconGrid ??= FindVisualChild<IconGrid>(ItemList);
+    private IconGrid? IconGridPanel => IsListView ? null : (_iconGrid ??= FindVisualChild<IconGrid>(ItemList));
 
     private static T? FindVisualChild<T>(DependencyObject root) where T : DependencyObject
     {
@@ -378,7 +393,30 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             _ctTimer.Stop();
             SetTransparent(false);
         }
+        ApplyViewMode();
         UpdatePreview();
+    }
+
+    private bool? _listViewApplied;
+
+    /// Switches the item list between the icon grid and the compact list templates (see FolderWindow.xaml).
+    private void ApplyViewMode()
+    {
+        var list = IsListView;
+        if (_listViewApplied == list)
+        {
+            return;
+        }
+        _listViewApplied = list;
+        ItemList.ItemsPanel = (ItemsPanelTemplate)FindResource(list ? "ListViewPanel" : "IconViewPanel");
+        ItemList.ItemTemplate = (DataTemplate)FindResource(list ? "ListViewItemTemplate" : "IconViewItemTemplate");
+        ItemList.ItemContainerStyle = (Style)FindResource(list ? "ListViewItemStyle" : "IconViewItemStyle");
+        _iconGrid = null;
+        if (IsLoaded)
+        {
+            ItemList.UpdateLayout();
+            (_listScroll ??= FindScrollViewer(ItemList))?.ScrollToTop();
+        }
     }
 
     /// Called after the name or directory has been changed in the settings.
@@ -682,17 +720,24 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         // 其 OnMouseEnter 会把选择改成那条（NavigateToItem），打断正在进行的拖出/框选。
         // 注意按下后 Selector 把捕获拿到的是 ListBoxItem，所以要判断 IsMouseCaptureWithin。
         // 手势结束后由 RunPendingRefresh 补一次。
-        if (_pressedItem != null || _bandActive || ItemList.IsMouseCaptureWithin)
+        if (_pressedItem != null || _bandActive || ItemList.IsMouseCaptureWithin || _editingItem != null)
         {
             _refreshPending = true;
             return;
         }
         var token = ++_refreshToken;
         var dir = _cfg.Directory;
+        var showHidden = App.Host.Settings.ShowHiddenFiles;
+        var labelWidth = LabelWidth;
+        var dpi = _iconDpi;
         List<ItemEntry>? fresh;
         try
         {
-            fresh = await Task.Run(() => LoadEntries(dir, App.Host.Settings.ShowHiddenFiles));
+            fresh = await Task.Run(() =>
+            {
+                using var label = new IconLabelLayout(labelWidth, dpi, _labelFont);
+                return LoadEntries(dir, showHidden, label);
+            });
         }
         catch (Exception ex)
         {
@@ -755,7 +800,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     /// Runs the deferred refresh after a gesture ends; if the conditions are still not met, it stays pending until the next gesture ends.
     private void RunPendingRefresh()
     {
-        if (_refreshPending && !_bandActive && _pressedItem == null && !ItemList.IsMouseCaptureWithin)
+        if (_refreshPending && !_bandActive && _pressedItem == null && !ItemList.IsMouseCaptureWithin && _editingItem == null)
         {
             _refreshPending = false;
             RefreshItems();
@@ -763,7 +808,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     }
 
     /// Enumerates the directory; returns null if the directory does not exist. Called on a background thread.
-    private static List<ItemEntry>? LoadEntries(string dir, bool showHidden)
+    private static List<ItemEntry>? LoadEntries(string dir, bool showHidden, IconLabelLayout? label)
     {
         if (!Directory.Exists(dir))
         {
@@ -786,7 +831,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
                     ? info.szDisplayName
                     : Path.GetFileName(path);
                 var ext = Path.GetExtension(path).ToLowerInvariant();
-                list.Add(new ItemEntry(path, display, (attrs & FileAttributes.Directory) != 0, ext == ".lnk", ext == ".url",
+                list.Add(new ItemEntry(path, display, label?.Wrap(display) ?? display, (attrs & FileAttributes.Directory) != 0, ext == ".lnk", ext == ".url",
                     File.GetLastWriteTimeUtc(path).Ticks));
             }
             catch (Exception ex)
@@ -853,17 +898,54 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         return null;
     }
 
+    /// 点击 / 命中是否落在条目的文件名区域（图标下面的标签，含正在编辑的输入框）。
+    private static bool IsInLabelArea(DependencyObject? source)
+    {
+        var node = source;
+        while (node != null)
+        {
+            if (node is ListBoxItem)
+            {
+                return false;
+            }
+            if (node is FrameworkElement { Name: "LabelArea" })
+            {
+                return true;
+            }
+            node = node is Visual ? VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node);
+        }
+        return false;
+    }
+
+    /// 点击是否落在当前正在原地重命名的输入框区域里（这类点击交给 TextBox 自己处理）。
+    private bool IsInActiveEditor(DependencyObject? source) =>
+        _editingItem != null && ItemAt(source) == _editingItem && IsInLabelArea(source);
+
     private bool _dragCaptureTaken;
 
     private void ItemList_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ClickCount >= 2 && ItemAt(e.OriginalSource as DependencyObject) is { } entry)
+        var source = e.OriginalSource as DependencyObject;
+        if (IsInActiveEditor(source))
+        {
+            // 已选中项第一次单击刚进入改名、紧接着的第二击（双击打开）：取消改名并按双击打开，
+            // 与 Windows 桌面一致；改名后用户自己双击选词仍交给 TextBox
+            if (e.ClickCount >= 2 && _editingItem is { } editing
+                && Environment.TickCount64 - _editorOpenedAt <= Native.GetDoubleClickTime())
+            {
+                CancelInlineRename(editing);
+                e.Handled = true;
+                OpenItem(editing);
+            }
+            return;
+        }
+        if (e.ClickCount >= 2 && ItemAt(source) is { } entry)
         {
             e.Handled = true;
             OpenItem(entry);
             return;
         }
-        if (ItemAt(e.OriginalSource as DependencyObject) is { } pressed && e.ClickCount < 2)
+        if (ItemAt(source) is { } pressed && e.ClickCount < 2)
         {
             // 已选中条目上的普通按下（无修饰键）：必须拦下 ListBox 的 mouse-down——
             // Extended 模式下它在 mouse down 就会把多选收成这一条（NotifyListItemClicked → MakeSingleSelection），
@@ -874,11 +956,14 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             {
                 e.Handled = true;
                 _collapseOnUp = pressed;
+                // 与 Windows 桌面一致：唯一选中项上再左键点一次文件名 → 原地改名
+                _renameOnUp = IsInLabelArea(source) && ItemList.SelectedItems.Count == 1;
                 ItemList.Focus();
             }
             else
             {
                 _collapseOnUp = null;
+                _renameOnUp = false;
             }
             _dragStarted = false;
             // 记住按下的条目和位置（拖出阈值从这里算起），并把鼠标捕获抢到 ItemList 上——
@@ -923,12 +1008,22 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     private void ItemList_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        // 干净单击已选中项（没拖动、没修饰键）→ 收起为单选；拖动过就不收，保住多选拖拽
+        if (IsInActiveEditor(e.OriginalSource as DependencyObject))
+        {
+            return;
+        }
+        // 干净单击已选中项（没拖动、没修饰键）→ 收起为单选；点在文件名上则进入原地重命名；
+        // 拖动过就不收，保住多选拖拽
         if (!_dragStarted && _collapseOnUp is { } collapse)
         {
             ReplaceSelection(new List<ItemEntry> { collapse });
+            if (_renameOnUp)
+            {
+                BeginInlineRename(collapse);
+            }
         }
         _collapseOnUp = null;
+        _renameOnUp = false;
         _dragStarted = false;
         _pressedItem = null;
         FinishBand(e);
@@ -940,6 +1035,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     private void ItemList_LostMouseCapture(object sender, MouseEventArgs e)
     {
         _collapseOnUp = null;
+        _renameOnUp = false;
         _dragStarted = false;
         EndBand(releaseCapture: false);
         RunPendingRefresh();
@@ -951,6 +1047,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         {
             _pressedItem = null;
             _collapseOnUp = null;
+            _renameOnUp = false;
             _dragStarted = false;
             EndBand(releaseCapture: true);
             ReleaseDragCapture();
@@ -1149,14 +1246,24 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     private void RenameItem(ItemEntry entry)
     {
-        var extension = Path.GetExtension(entry.FullPath);
-        var extensionHidden = !entry.DisplayName.Equals(Path.GetFileName(entry.FullPath), StringComparison.OrdinalIgnoreCase);
         var name = InputDialog.Show("重命名", "新名称：", entry.DisplayName, PanelCenter());
         if (name == null || !ValidateName(name))
         {
             return;
         }
-        var newName = name.Trim();
+        CommitItemRename(entry, name);
+    }
+
+    /// Renames the entry on disk; returns false when the typed name is invalid, already taken, or the move failed.
+    private bool CommitItemRename(ItemEntry entry, string rawName)
+    {
+        if (!ValidateName(rawName))
+        {
+            return false;
+        }
+        var extension = Path.GetExtension(entry.FullPath);
+        var extensionHidden = !entry.DisplayName.Equals(Path.GetFileName(entry.FullPath), StringComparison.OrdinalIgnoreCase);
+        var newName = rawName.Trim();
         // 扩展名被隐藏时自动补回，和资源管理器一致
         if (extensionHidden && !Path.HasExtension(newName))
         {
@@ -1165,12 +1272,12 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         var target = Path.Combine(_cfg.Directory, newName);
         if (string.Equals(target, entry.FullPath, StringComparison.OrdinalIgnoreCase))
         {
-            return;
+            return true;
         }
         if (File.Exists(target) || Directory.Exists(target))
         {
             MessageBox.Show("已经存在同名的文件或文件夹。", "桌面抽屉", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            return false;
         }
         try
         {
@@ -1187,12 +1294,109 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             {
                 _cfg.IconPositions[Path.GetFileName(target)] = cell;
             }
+            return true;
         }
         catch (Exception ex)
         {
             Log.Error("重命名失败: " + entry.FullPath, ex);
             MessageBox.Show("重命名失败：" + ex.Message, "桌面抽屉", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
         }
+    }
+
+    private void BeginInlineRename(ItemEntry entry) => BeginInlineRename(entry, entry.DisplayName);
+
+    /// Opens the in-place editor under the icon; initial is the text it starts with (kept when retrying after a rejected name).
+    private void BeginInlineRename(ItemEntry entry, string initial)
+    {
+        if (_closed || _editingItem != null)
+        {
+            return;
+        }
+        _editingItem = entry;
+        _editorOpenedAt = Environment.TickCount64;
+        entry.EditName = initial;
+        entry.IsEditing = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            if (_editingItem != entry)
+            {
+                return;
+            }
+            if (ItemList.ItemContainerGenerator.ContainerFromItem(entry) is not ListBoxItem container
+                || FindVisualChild<TextBox>(container) is not { } editor)
+            {
+                return;
+            }
+            editor.Focus();
+            // 与资源管理器一致：默认只选中主文件名、不选中扩展名；文件夹整名选中
+            var extension = entry.IsDirectory ? "" : Path.GetExtension(entry.FullPath);
+            var length = entry.EditName.Length;
+            if (extension.Length > 0 && entry.EditName.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+            {
+                length -= extension.Length;
+            }
+            editor.Select(0, Math.Max(0, length));
+        }));
+    }
+
+    private void CancelInlineRename(ItemEntry entry)
+    {
+        if (_editingItem != entry)
+        {
+            return;
+        }
+        _editingItem = null;
+        entry.IsEditing = false;
+    }
+
+    private void FinishInlineRename(ItemEntry entry, bool commit, bool refocus)
+    {
+        if (_editingItem != entry)
+        {
+            return;
+        }
+        var text = entry.EditName;
+        _editingItem = null;
+        entry.IsEditing = false;
+        if (commit && !CommitItemRename(entry, text))
+        {
+            // 名称不合法、重名或移动失败：回到编辑状态并保留刚才输入的文字
+            BeginInlineRename(entry, text);
+            return;
+        }
+        if (refocus)
+        {
+            ItemList.Focus();
+        }
+        RunPendingRefresh();
+    }
+
+    private void NameEditor_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (sender is not TextBox { DataContext: ItemEntry entry } || _editingItem != entry)
+        {
+            return;
+        }
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            FinishInlineRename(entry, commit: true, refocus: true);
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            FinishInlineRename(entry, commit: false, refocus: true);
+        }
+    }
+
+    private void NameEditor_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (sender is not TextBox { DataContext: ItemEntry entry } || _editingItem != entry)
+        {
+            return;
+        }
+        FinishInlineRename(entry, commit: true, refocus: false);
     }
 
     private static bool ValidateName(string name)
@@ -1252,6 +1456,17 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         _cfg.AutoArrange = autoArrange;
         Layout.Touch();
         IconGridPanel?.InvalidateMeasure();
+        App.Host.Save();
+    }
+
+    private void SetViewMode(ViewMode mode)
+    {
+        if (_cfg.ViewMode == mode)
+        {
+            return;
+        }
+        _cfg.ViewMode = mode;
+        ApplyViewMode();
         App.Host.Save();
     }
 
@@ -1478,7 +1693,13 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         mode.Items.Add(CheckMi("鼠标穿透（空白处不拦截）", _cfg.Mode == DisplayMode.ClickThrough, () => SetMode(DisplayMode.ClickThrough)));
         menu.Items.Add(mode);
 
-        var size = new MenuItem { Header = "图标大小" };
+        var view = new MenuItem { Header = "视图" };
+        view.Items.Add(CheckMi("图标", _cfg.ViewMode == ViewMode.Icon, () => SetViewMode(ViewMode.Icon)));
+        view.Items.Add(CheckMi("列表", _cfg.ViewMode == ViewMode.List, () => SetViewMode(ViewMode.List)));
+        menu.Items.Add(view);
+
+        // 图标大小和自动排列只作用于图标视图；列表视图固定按名称顺序显示小图标
+        var size = new MenuItem { Header = "图标大小", IsEnabled = !IsListView };
         var labels = new Dictionary<int, string> { { 32, "小" }, { 48, "中" }, { 96, "大" }, { 256, "特大" } };
         foreach (var pixels in IconSizes)
         {
@@ -1487,7 +1708,9 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         menu.Items.Add(size);
 
         // 自动排列：按名称顺序排满格子；关掉后图标保持拖放后的位置
-        menu.Items.Add(CheckMi("自动排列图标", _cfg.AutoArrange, () => SetAutoArrange(!_cfg.AutoArrange)));
+        var autoArrange = CheckMi("自动排列图标", _cfg.AutoArrange, () => SetAutoArrange(!_cfg.AutoArrange));
+        autoArrange.IsEnabled = !IsListView;
+        menu.Items.Add(autoArrange);
 
         // 拖放方式：null = 跟随全局默认；本文件夹的设置优先于设置里的默认值
         var drop = new MenuItem { Header = "拖放方式" };
@@ -1763,8 +1986,8 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         e.Effects = EffectFor(e.AllowedEffects, action);
         if (folder != null)
         {
-            // 外部拖拽悬在子文件夹图标上：落点跟着变成该文件夹（与资源管理器一致），高亮其所在格
-            ShowDropCell(folder.Col, folder.Row);
+            // 外部拖拽悬在子文件夹条目上：落点跟着变成该文件夹（与资源管理器一致），高亮其所在格 / 行
+            ShowDropHighlight(folder);
         }
         else
         {
@@ -1839,14 +2062,15 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         {
             if (!refused)
             {
-                // 悬在子文件夹条目上 = 准备移入（与资源管理器一致）：高亮该文件夹所在的格
+                // 悬在子文件夹条目上 = 准备移入（与资源管理器一致）：高亮该文件夹所在的格 / 行
                 e.Effects = SelfDropEffects(e);
-                ShowDropCell(folder.Col, folder.Row);
+                ShowDropHighlight(folder);
             }
             // 目标是被拖条目自己或其后代文件夹：不接受落放，也不当作重排
             return;
         }
-        if (_cfg.AutoArrange || CellUnder(e) is not { } cell)
+        // 列表视图始终按名称顺序排列，不支持拖动重排
+        if (IsListView || _cfg.AutoArrange || CellUnder(e) is not { } cell)
         {
             return;
         }
@@ -1854,16 +2078,32 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         ShowDropCell(cell.Col, cell.Row);
     }
 
-    /// The subfolder entry under the cursor during a drag over the icon area — the panel's own drag-out coming back,
-    /// or an external drag-in — or (null, false) when the cell holds no folder.
+    /// The subfolder entry under the cursor during a drag over the item area — the panel's own drag-out coming back,
+    /// or an external drag-in — or (null, false) when nothing / no folder is under the cursor.
     /// refused = the target folder is one of the dragged items or sits inside one (nothing can be dropped there).
     private (ItemEntry? Folder, bool Refused) ResolveDropFolder(string[] dragged, DragEventArgs e)
     {
-        if (CellUnder(e) is not { } cell || ItemAtCell(cell.Col, cell.Row) is not { IsDirectory: true } folder)
+        if (ItemUnderDrag(e) is not { IsDirectory: true } folder)
         {
             return (null, false);
         }
         return (folder, DropsIntoDraggedItems(dragged, folder.FullPath));
+    }
+
+    /// The entry under the cursor during a drag: the row under the pointer in list view, the occupant of the
+    /// grid cell under the pointer in icon view, or null when blank / outside the item area.
+    private ItemEntry? ItemUnderDrag(DragEventArgs e)
+    {
+        if (IsListView)
+        {
+            var local = e.GetPosition(ItemList);
+            if (local.X < 0 || local.Y < 0 || local.X >= ItemList.ActualWidth || local.Y >= ItemList.ActualHeight)
+            {
+                return null;
+            }
+            return ItemAt(ItemList.InputHitTest(local) as DependencyObject);
+        }
+        return CellUnder(e) is { } cell ? ItemAtCell(cell.Col, cell.Row) : null;
     }
 
     /// The entry whose icon currently sits on this grid cell (cells are assigned by the layout), or null when blank.
@@ -1942,6 +2182,35 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         Canvas.SetTop(DropCell, row * TileHeight - (viewer?.VerticalOffset ?? 0));
         DropCell.Width = cellWidth;
         DropCell.Height = TileHeight;
+        DropCell.Visibility = Visibility.Visible;
+    }
+
+    /// Draws the drop highlight over the entry a drop would land on: its row in list view, its cell in icon view.
+    private void ShowDropHighlight(ItemEntry folder)
+    {
+        if (IsListView)
+        {
+            ShowDropRow(folder);
+        }
+        else
+        {
+            ShowDropCell(folder.Col, folder.Row);
+        }
+    }
+
+    /// Draws the highlight over a list row; the container's position already includes the scroll offset.
+    private void ShowDropRow(ItemEntry entry)
+    {
+        if (ItemList.ItemContainerGenerator.ContainerFromItem(entry) is not ListBoxItem container || container.RenderSize.Height <= 0)
+        {
+            DropCell.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var topLeft = container.TranslatePoint(new Point(0, 0), BandLayer);
+        Canvas.SetLeft(DropCell, 0);
+        Canvas.SetTop(DropCell, topLeft.Y);
+        DropCell.Width = Math.Max(0, BandLayer.ActualWidth);
+        DropCell.Height = container.RenderSize.Height;
         DropCell.Visibility = Visibility.Visible;
     }
 
@@ -2046,7 +2315,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
                         // 移进被拖条目自己/其后代文件夹：什么都不做
                         return;
                     }
-                    if (!_cfg.AutoArrange && CellUnder(e) is { } cell)
+                    if (!IsListView && !_cfg.AutoArrange && CellUnder(e) is { } cell)
                     {
                         e.Effects = EffectFor(e.AllowedEffects, DropAction.Move);
                         _selfDropHandled = true;

@@ -31,6 +31,16 @@ public enum AppTheme
     Dark,
 }
 
+/// How the entries of a panel are laid out.
+public enum ViewMode
+{
+    /// Icon grid; icons sit on cells that can be rearranged by dragging.
+    Icon,
+
+    /// Compact single-column list in name order, like Explorer's list view.
+    List,
+}
+
 /// A grid cell that an icon occupies in a panel (0-based column and row).
 public sealed class IconCell
 {
@@ -56,6 +66,7 @@ public sealed class FolderConfig
 
     public bool IsCollapsed { get; set; }
     public DisplayMode Mode { get; set; } = DisplayMode.Normal;
+    public ViewMode ViewMode { get; set; } = ViewMode.Icon;
     public int IconSize { get; set; } = 48;
 
     /// Background opacity, 0.3 ~ 1.0.
