@@ -57,6 +57,8 @@ Launching the app again (or double-clicking its tray icon) opens the Settings wi
 | Choose each drawer's storage folder | When creating a drawer, enter a name + folder (default under `Documents\Desktop Drawers\`), or bind any existing folder |
 | Cover / not cover the desktop | Each panel can be either **floating overlay** or **click-through** (panel stays visible, but clicks on blank areas fall through to the desktop) |
 | Launch without opening | Icons in a panel launch on double-click; single-click selects, Enter opens |
+| **Filenames look and rename like the Windows desktop** | Labels are measured and wrapped with the system icon title font: breaks at spaces first (CJK breaks between characters), over-long words split between characters, at most two lines with `...` at the end of the second line. Clicking the filename of an already-selected icon opens an in-place rename box with only the base name selected (Enter commits, Esc cancels, clicking elsewhere commits; double-click still opens) |
+| **List view** | Switch a panel to a compact single-column list from its menu under "View ▸ List" (small icon + filename + modification time on the right, folders first, sorted by name) — handy when a folder holds many items. Selection, band-select, in-place rename, drag in / out and dropping onto subfolders all keep working; "View ▸ Icon" returns to the icon grid with your manual placements preserved |
 | **Band-select inside panels** | Hold the left button on a panel's blank area and drag to band-select multiple icons, just like Explorer; Ctrl+A selects all, Delete batch-deletes, Enter batch-opens |
 | **Customizable drag in / drag out** | A global default plus per-panel overrides: move / copy / create shortcut / ask every time (drag in) |
 | **Shell context-menu integration** | Right-click a file / folder / blank desktop area → "DeskDrawer ▸" to stow files and folders into a chosen drawer, put a folder on the desktop, or show/hide all panels in one click |
@@ -80,11 +82,11 @@ Launching the app again (or double-clicking its tray icon) opens the Settings wi
 | Click `˅` in the top-right (or "Collapse" in the panel menu) | Collapse into a small glass-style tile (a preview of up to 4 icons + the name centered below) |
 | Double-click the collapsed icon | Expand back to the previous size |
 | Click `⋯` in the top-right | Opens the panel menu below the button (same as right-clicking the title bar) |
-| Right-click title bar / blank area | Panel menu: open in Explorer, new subfolder, paste, rename, change folder, display mode, icon size, auto arrange icons, background opacity, drag behavior, collapse, settings, remove from desktop |
+| Right-click title bar / blank area | Panel menu: open in Explorer, new subfolder, paste, rename, change folder, display mode, view (icons / list), icon size, auto arrange icons, background opacity, drag behavior, collapse, settings, remove from desktop |
 | F2 | Rename the drawer (renames the selected icon if one is selected) |
 | Ctrl + V | Paste files from the clipboard into the folder |
 
-Position, size, collapsed state, display mode, icon size, and background opacity are all saved automatically and restored on restart.
+Position, size, collapsed state, display mode, view (icons / list), icon size, and background opacity are all saved automatically and restored on restart.
 "Remove from desktop" only removes the panel — files in the folder are **not deleted**.
 
 Snap rules:
@@ -101,6 +103,7 @@ Snap rules:
 |---|---|
 | Double-click | Open (programs, files, shortcuts, folders, URL shortcuts) |
 | Single click | Select; Ctrl+click toggles multi-select, Shift+click range-selects, arrow keys move (Shift+arrow extends) |
+| Left-click the filename of a selected icon | **Rename in place**, just like the Windows desktop: the first click on an unselected icon only selects it; clicking the selected icon's filename again opens an edit box with the base name selected (extension excluded). Enter commits, Esc cancels, clicking elsewhere commits; double-clicking the filename still opens the item |
 | Hold and drag on blank area | **Band-select** (like Explorer); hold Ctrl while dragging from blank area to add to the selection |
 | Click the desktop | Clears the panel's selection (just like Explorer clearing its icon selection on a desktop click); also applies when a blank-area click passes through in click-through mode |
 | Ctrl + A | Select all |
@@ -113,6 +116,14 @@ Snap rules:
 | Drag an icon onto another cell inside the panel | **Move it there**; the placement is remembered (dropping onto an occupied cell swaps the two). New files land on the first free cell. Icons that no longer fit when the panel gets narrower or the icons get bigger shift temporarily and return once they fit again. Tick "Auto arrange icons" in the panel menu for name order instead |
 | Drag an icon onto a **subfolder icon** inside the panel | **Drop it into that subfolder** (just like Explorer; the same works when dragging in from outside. Ctrl = copy, Ctrl+Shift = create shortcut) |
 | Drag to desktop or Explorer | Drags **all selected items** out of the panel together |
+
+### List View
+
+The panel menu's "View ▸ List" switches a panel to a compact single-column list: each row is a 20px small icon + filename (ellipsis when too long) + the local modification time shown in muted grey on the right (`yyyy/MM/dd HH:mm`, minute precision, refreshed automatically by the folder watcher when file contents change), always sorted by name with folders first, independent of the icon size presets; "Icon size" and "Auto arrange icons" are disabled in list view. The choice is saved per panel and restored on restart.
+
+- Click / Ctrl / Shift multi-select, band-select on blank areas, Ctrl+A, cut / copy / paste, context menu, Delete, Enter, double-click to open and clicking a filename to rename in place all work just like in icon view.
+- Dragging an item onto a **subfolder row** moves it into that subfolder, both when organizing inside the panel and when dragging in from outside.
+- Drag-to-rearrange is not available in list view; switching back via "View ▸ Icon" preserves the manual icon placements.
 
 ### Drag & Drop Rules
 
@@ -243,9 +254,13 @@ Compress-Archive -Path publish\self-contained\DeskDrawer.exe -DestinationPath De
 
 ## Automated Verification
 
-`tools\verify.ps1` launches a test instance with its own data directory (your real settings are untouched) and checks, item by item: desktop layering, click-through, folder sync, double-click launch, rename, delete, collapse, context menu, drag-resize, **magnetic snapping, band-select, drag modes, shell context-menu integration, icon placement, per-target context menu, theme switching**, the Settings window, single instance, and the autostart entry; it writes screenshots to `tools\out\`.
+`tools\verify.ps1` launches a test instance with its own data directory (your real settings are untouched) and checks, item by item: desktop layering, click-through, folder sync, double-click launch, rename, **in-place rename by clicking a filename**, delete, collapse, context menu, drag-resize, **magnetic snapping, band-select, drag modes, shell context-menu integration, icon placement, list view, per-target context menu, theme switching**, the Settings window, single instance, and the autostart entry; it writes screenshots to `tools\out\`.
 
-The pure geometry behind magnetic snapping has its own check, `tools\snapcheck.cs` (`dotnet run --file tools/snapcheck.cs`, run by `tools\test.sh` right after the build): without opening any window it verifies snap positions, guide coordinates, and tie-breaking rules. The `snap` test in `verify.ps1` covers the settings toggle, drag / resize snapping, guide-window properties, and the temporary Alt bypass.
+The pure geometry behind magnetic snapping has its own check, `tools\snapcheck.cs` (`dotnet run --file tools\snapcheck.cs`, run by `tools\test.sh` right after the build): without opening any window it verifies snap positions, guide coordinates, and tie-breaking rules. The `snap` test in `verify.ps1` covers the settings toggle, drag / resize snapping, guide-window properties, and the temporary Alt bypass.
+
+Windows-native filename wrapping is checked by `tools\labelcheck.cs` (`dotnet run --file tools\labelcheck.cs`, also run by `tools\test.sh`): it uses the total line count from GDI `DrawText` as the baseline to verify break positions, two-line truncation, and the ellipsis. The `labelrename` test in `verify.ps1` uses real mouse and keyboard input to cover clicking a filename to rename in place (first click only selects, Enter commits and keeps the extension, Esc cancels, focus loss commits, double-clicking a selected filename still opens it).
+
+List view is checked by the `listview` test in `verify.ps1`: switching via the menu "View ▸ List" and saving, single-column row ordering (folders first), the modification-time column (a fixed timestamp is checked to show in local time), in-place rename, double-click launch, dragging onto a subfolder row, persistence across restart, and returning to the icon grid. When the desktop has no free spot and panels are covered by other windows, the real mouse steps are skipped and the test falls back to presetting the view in the config to verify list-view startup rendering, ordering, modification times, selection, and config read-back.
 
 ```powershell
 dotnet build -c Debug                 # build first
@@ -285,6 +300,7 @@ These involve real Explorer drag & drop and the shell context menu; after instal
 │   ├── FolderWatcher.cs       Real-time folder sync (debounced)
 │   ├── FileOperations.cs      Copy / move / shortcut creation for drag & drop and paste
 │   ├── IconService.cs         System icon cache
+│   ├── IconLabelLayout.cs     Windows-desktop filename wrapping (GDI measuring, two-line ellipsis)
 │   ├── AutoStartService.cs    Autostart with Windows
 │   ├── ThemeService.cs        Light / dark / follow-system themes
 │   ├── WindowTheme.cs         Dark window title bars (DWM)
@@ -295,7 +311,7 @@ These involve real Explorer drag & drop and the shell context menu; after instal
 ├── Views/                     Panel windows (incl. band-select Selection and snap parts), guide overlay, Settings window, dialogs
 ├── Themes/                    Controls.xaml control styles + Light/Dark theme colors
 ├── installer/DeskDrawer.nsi   NSIS install script
-└── tools/                     Icon generation, automated verification scripts (verify.ps1 / verify-package.ps1 / snapcheck.cs)
+└── tools/                     Icon generation, automated verification scripts (verify.ps1 / verify-package.ps1 / snapcheck.cs / labelcheck.cs)
 ```
 
 ## Known Limitations
