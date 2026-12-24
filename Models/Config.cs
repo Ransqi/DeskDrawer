@@ -41,6 +41,14 @@ public enum ViewMode
     List,
 }
 
+/// How list view orders its entries; Custom keeps the order after dragging rows around.
+public enum ListSortKind
+{
+    Name,
+    Modified,
+    Custom,
+}
+
 /// A grid cell that an icon occupies in a panel (0-based column and row).
 public sealed class IconCell
 {
@@ -83,6 +91,15 @@ public sealed class FolderConfig
 
     /// Cells of the icons in the panel, keyed by file name. Icons without an entry take the first free cell.
     public Dictionary<string, IconCell>? IconPositions { get; set; }
+
+    /// Sort order of list view; Custom uses ListOrder.
+    public ListSortKind ListSort { get; set; } = ListSortKind.Name;
+
+    /// Sort direction of list view; Name defaults to ascending, Modified to descending (set when the kind changes).
+    public bool ListAscending { get; set; } = true;
+
+    /// Custom list order, keyed by file name in display sequence. Names missing here (new files) are appended in name order.
+    public List<string>? ListOrder { get; set; }
 
     public string ModeText => Mode == DisplayMode.ClickThrough ? "鼠标穿透" : "悬浮遮挡";
 }

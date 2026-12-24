@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -90,6 +90,19 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         _cfg = cfg;
         Layout = new IconLayout(cfg, () => App.Host.Save());
         InitializeComponent();
+        BuildSortLetterGlyph();
+        if (RenderCompat.SoftwareRendering)
+        {
+            // 软渲染机器：分层窗口（AllowsTransparency）整窗由 CPU 逐帧重绘，会明显闪烁。
+            // 改走普通窗口路径：不透明直角窗口（穿透模式再用 WS_EX_LAYERED 补回跨进程穿透，
+            // 它与窗口区域互斥，所以不用 SetWindowRgn 裁圆角，只放弃圆角观感）
+            AllowsTransparency = false;
+            Background = Frozen("#FF1C1C1C");
+            Chrome.Effect = null;
+            Chrome.CornerRadius = new CornerRadius(0);
+            CollapsedView.Effect = null;
+            CollapsedView.CornerRadius = new CornerRadius(0);
+        }
         DataContext = this;
         _taskbarCreatedMsg = Native.RegisterWindowMessage("TaskbarCreated");
         _ctTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(60) };
@@ -199,6 +212,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         Native.MakeToolWindow(_hwnd);
         ApplyBounds();
         _boundsApplied = true;
+        InstallStyleGuard();
         _source = HwndSource.FromHwnd(_hwnd);
         _source?.AddHook(WndProc);
         DesktopLayer.Instance.Register(this);
@@ -354,6 +368,13 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         CollapseGlyph.Text = _cfg.IsCollapsed ? "+" : "—";
 
         var alpha = (byte)Math.Round(255 * Math.Clamp(_cfg.Opacity, 0.3, 1.0));
+        var glassAlpha = (byte)Math.Round(255 * Math.Clamp(_cfg.Opacity, 0.3, 1.0) * 0.65);
+        if (RenderCompat.SoftwareRendering)
+        {
+            // 兼容模式下窗口不透明，半透明底会透出窗口底色而不是壁纸，没有意义；强制不透明
+            alpha = 255;
+            glassAlpha = 255;
+        }
         // 自上而下 #282828 → #181818 的渐变，透明度跟随配置
         var background = new LinearGradientBrush(
             Color.FromArgb(alpha, 0x28, 0x28, 0x28),
@@ -362,7 +383,6 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         background.Freeze();
         Chrome.Background = background;
         // 折叠态是玻璃质感：同样跟随背景透明度，但整体更透，能看见下面的壁纸
-        var glassAlpha = (byte)Math.Round(255 * Math.Clamp(_cfg.Opacity, 0.3, 1.0) * 0.65);
         var glass = new LinearGradientBrush(
             Color.FromArgb(glassAlpha, 0x50, 0x50, 0x50),
             Color.FromArgb(glassAlpha, 0x18, 0x18, 0x18),
@@ -403,6 +423,10 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     private void ApplyViewMode()
     {
         var list = IsListView;
+        // 列表视图才显示标题栏的排序按钮；标题右侧留白跟着加宽，避免长标题压到按钮下
+        SortButtons.Visibility = list ? Visibility.Visible : Visibility.Collapsed;
+        TitleText.Margin = new Thickness(34, 0, list ? 92 : 68, 0);
+        UpdateSortButtons();
         if (_listViewApplied == list)
         {
             return;
@@ -417,6 +441,103 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             ItemList.UpdateLayout();
             (_listScroll ??= FindScrollViewer(ItemList))?.ScrollToTop();
         }
+    }
+
+    /// 列表视图标题栏的排序图标按钮：名称按钮升序显示 A、降序显示 Z；时间按钮是时钟，指针升序指 12 点、降序指 6 点。
+    /// 选中效果 = 图标变白加粗 + 下方白色小横线；未激活半透明。悬停/按下有加亮反馈。
+    private static readonly Brush InactiveSortTextBrush = new SolidColorBrush(Color.FromArgb(0xD0, 0xFF, 0xFF, 0xFF));
+    private static readonly Brush SortPressedBrush = new SolidColorBrush(Color.FromArgb(0x40, 0x7E, 0xB2, 0xF0));
+
+    /// 名称排序按钮的字母图标：把 A/Z 的文字轮廓转成几何（镂空描边），升序显示 A、降序显示 Z。
+    private System.Windows.Shapes.Path? _sortLetter;
+    private Geometry? _letterA;
+    private Geometry? _letterZ;
+
+    private void BuildSortLetterGlyph()
+    {
+        var typeface = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+        Geometry Letter(string text)
+        {
+            var formatted = new FormattedText(text, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                typeface, 10, Brushes.Black, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            return formatted.BuildGeometry(new Point(0, 0));
+        }
+        _letterA = Letter("A");
+        _letterZ = Letter("Z");
+        _sortLetter = new System.Windows.Shapes.Path
+        {
+            Data = _letterA,
+            StrokeThickness = 1,
+            Stroke = InactiveSortTextBrush,
+            Fill = Brushes.Transparent,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        SortNameGlyphHost.Children.Add(_sortLetter);
+    }
+
+    private void UpdateSortButtons()
+    {
+        var nameActive = _cfg.ListSort == ListSortKind.Name && IsListView;
+        var timeActive = _cfg.ListSort == ListSortKind.Modified && IsListView;
+        var asc = _cfg.ListAscending;
+        // 不再用底色区分正/倒序：底色保持透明，方向由 A-Z 图标的字母位置表达（悬停/按压反馈保留）
+        SortNameButton.Background = Brushes.Transparent;
+        SortTimeButton.Background = Brushes.Transparent;
+        SortNameGlyphHost.Visibility = IsListView ? Visibility.Visible : Visibility.Collapsed;
+        // 名称按钮：升序显示 A、降序显示 Z（倒序只在名称排序生效时成立，修改时间排序不带动字母变化）
+        if (_sortLetter != null && _letterA != null && _letterZ != null)
+        {
+            var showZ = nameActive && !asc;
+            _sortLetter.Data = showZ ? _letterZ : _letterA;
+            _sortLetter.Stroke = nameActive ? Brushes.White : InactiveSortTextBrush;
+            _sortLetter.StrokeThickness = nameActive ? 1.2 : 1;
+        }
+        // 时间按钮：手绘时钟，升序指针指向 12 点、降序指向 6 点
+        var clockBrush = timeActive ? Brushes.White : InactiveSortTextBrush;
+        SortClockFace.Stroke = clockBrush;
+        SortClockHand.Stroke = clockBrush;
+        SortClockHand.X2 = 7;
+        SortClockHand.Y2 = timeActive && !asc ? 11.5 : 2.5;
+        // 选中效果：激活的按钮图标变白、加粗并亮出下方小白线；未激活半透明、无横线
+        SortNameActiveMark.Visibility = nameActive ? Visibility.Visible : Visibility.Collapsed;
+        SortTimeActiveMark.Visibility = timeActive ? Visibility.Visible : Visibility.Collapsed;
+        SortNameButton.ToolTip = asc ? "按名称排序（A → Z）" : "按名称排序（Z → A）";
+        SortTimeButton.ToolTip = asc ? "按修改时间正序排序" : "按修改时间倒序排序";
+    }
+
+    private void SortButton_MouseEnter(object sender, MouseEventArgs e) => ((Border)sender).Background = SortPressedBrush;
+
+    private void SortButton_MouseLeave(object sender, MouseEventArgs e) => UpdateSortButtons();
+
+    /// 点击排序按钮：换一种排序方式用它的默认方向（名称正序 / 修改时间倒序），再点同一种则翻转方向；
+    /// 先给出按压底色，短暂延迟后由 UpdateSortButtons 恢复成新的状态色，形成点击反馈。
+    private void SortNameButton_Click(object sender, MouseButtonEventArgs e) => CycleListSort(ListSortKind.Name, (Border)sender, e);
+
+    private void SortTimeButton_Click(object sender, MouseButtonEventArgs e) => CycleListSort(ListSortKind.Modified, (Border)sender, e);
+
+    private void CycleListSort(ListSortKind kind, Border pressed, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        pressed.Background = SortPressedBrush;
+        if (_cfg.ListSort != kind)
+        {
+            _cfg.ListSort = kind;
+            _cfg.ListAscending = kind == ListSortKind.Name;
+        }
+        else
+        {
+            _cfg.ListAscending = !_cfg.ListAscending;
+        }
+        App.Host.Save();
+        RefreshItems();
+        var restore = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(120) };
+        restore.Tick += (_, _) =>
+        {
+            restore.Stop();
+            UpdateSortButtons();
+        };
+        restore.Start();
     }
 
     /// Called after the name or directory has been changed in the settings.
@@ -748,6 +869,11 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         {
             return;
         }
+        // 列表视图按配置的排序方式（名称/修改时间/自定义拖动顺序）排列；图标视图保持名称顺序喂给 IconLayout
+        if (fresh != null)
+        {
+            OrderEntries(fresh);
+        }
 
         var selectedPaths = SelectedEntries().Select(i => i.FullPath).ToHashSet();
         var old = _items.ToDictionary(i => i.FullPath);
@@ -848,6 +974,141 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             return Native.StrCmpLogicalW(a.DisplayName, b.DisplayName);
         });
         return list;
+    }
+
+    /// Orders the freshly loaded entries the way list view shows them: by name, by last write time, or by the saved
+    /// custom drag order. Folder-first always holds; names not in the custom order (new files) follow it in name order.
+    private void OrderEntries(List<ItemEntry>? list)
+    {
+        if (list == null)
+        {
+            return;
+        }
+        var order = _cfg.ListOrder;
+        if (_cfg.ListSort == ListSortKind.Custom && order is { Count: > 0 })
+        {
+            var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < order.Count; i++)
+            {
+                rank.TryAdd(order[i], i);
+            }
+            list.Sort((a, b) =>
+            {
+                if (a.IsDirectory != b.IsDirectory)
+                {
+                    return a.IsDirectory ? -1 : 1;
+                }
+                var ra = rank.TryGetValue(Path.GetFileName(a.FullPath), out var x) ? x : int.MaxValue;
+                var rb = rank.TryGetValue(Path.GetFileName(b.FullPath), out var y) ? y : int.MaxValue;
+                if (ra != rb)
+                {
+                    return ra - rb;
+                }
+                return Native.StrCmpLogicalW(a.DisplayName, b.DisplayName);
+            });
+            return;
+        }
+        list.Sort((a, b) =>
+        {
+            if (a.IsDirectory != b.IsDirectory)
+            {
+                return a.IsDirectory ? -1 : 1;
+            }
+            if (_cfg.ListSort == ListSortKind.Modified)
+            {
+                var cmp = a.LastWriteTick.CompareTo(b.LastWriteTick);
+                if (cmp != 0)
+                {
+                    return _cfg.ListAscending ? cmp : -cmp;
+                }
+            }
+            var byName = Native.StrCmpLogicalW(a.DisplayName, b.DisplayName);
+            return _cfg.ListAscending ? byName : -byName;
+        });
+    }
+
+    /// Persists the current list order (used after a drag reorder): the display sequence becomes the custom order.
+    private void SaveListOrder()
+    {
+        _cfg.ListSort = ListSortKind.Custom;
+        _cfg.ListOrder = _items.Select(i => Path.GetFileName(i.FullPath)).ToList();
+        App.Host.Save();
+    }
+
+    // ---------------------------------------------------------------- 列表视图的拖动重排
+
+    /// The index a list-view drop would insert at: before the row whose upper half the cursor is in, else after it.
+    private int? ListDropIndex(DragEventArgs e)
+    {
+        var local = e.GetPosition(ItemList);
+        if (local.X < 0 || local.Y < 0 || local.X >= ItemList.ActualWidth || local.Y >= ItemList.ActualHeight)
+        {
+            return null;
+        }
+        var index = _items.Count;
+        for (var i = 0; i < _items.Count; i++)
+        {
+            if (ItemList.ItemContainerGenerator.ContainerFromItem(_items[i]) is not ListBoxItem container
+                || container.RenderSize.Height <= 0)
+            {
+                continue;
+            }
+            var topLeft = container.TranslatePoint(new Point(0, 0), ItemList);
+            if (local.Y < topLeft.Y + container.RenderSize.Height / 2)
+            {
+                index = i;
+                break;
+            }
+        }
+        return index;
+    }
+
+    /// Draws the insertion line at the given list index (a thin highlight bar between rows).
+    private void ShowDropIndex(int index)
+    {
+        double y = 0;
+        if (_items.Count > 0)
+        {
+            var anchor = Math.Min(index, _items.Count - 1);
+            if (ItemList.ItemContainerGenerator.ContainerFromItem(_items[anchor]) is ListBoxItem container
+                && container.RenderSize.Height > 0)
+            {
+                var topLeft = container.TranslatePoint(new Point(0, 0), BandLayer);
+                y = index < _items.Count ? topLeft.Y : topLeft.Y + container.RenderSize.Height;
+            }
+        }
+        Canvas.SetLeft(DropCell, 0);
+        Canvas.SetTop(DropCell, y - 1);
+        DropCell.Width = Math.Max(0, BandLayer.ActualWidth);
+        DropCell.Height = 2;
+        DropCell.Visibility = Visibility.Visible;
+    }
+
+    /// Reorders the list after a self-drop: the dragged entries (in their current display order) move as a block to
+    /// the insert index, switching the list to the custom sort.
+    private void ReorderList(string[] draggedPaths, int insertIndex)
+    {
+        // 拖动条目可能在手势中已改名/移动，按现有条目过滤一遍；保持它们当前的显示顺序整体搬移
+        var dragged = new HashSet<string>(draggedPaths.Select(p => p.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
+            StringComparer.OrdinalIgnoreCase);
+        var moving = _items.Where(i => dragged.Contains(i.FullPath)).ToList();
+        if (moving.Count == 0)
+        {
+            return;
+        }
+        // insertIndex 是相对移除前列表的；换算成"移除后列表里排在这个位置之前有多少个未拖动条目"
+        var target = Math.Clamp(_items.Take(insertIndex).Count(i => !dragged.Contains(i.FullPath)), 0, _items.Count - moving.Count);
+        foreach (var entry in moving)
+        {
+            _items.Remove(entry);
+        }
+        for (var i = 0; i < moving.Count; i++)
+        {
+            _items.Insert(Math.Min(target + i, _items.Count), moving[i]);
+        }
+        SaveListOrder();
+        // 进入自定义顺序后标题栏的排序按钮回到未激活态
+        UpdateSortButtons();
     }
 
     private void UpdatePreview()
@@ -1294,6 +1555,18 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             {
                 _cfg.IconPositions[Path.GetFileName(target)] = cell;
             }
+            // 自定义列表顺序同样按文件名保存
+            if (_cfg.ListOrder != null)
+            {
+                for (var i = 0; i < _cfg.ListOrder.Count; i++)
+                {
+                    if (string.Equals(_cfg.ListOrder[i], Path.GetFileName(entry.FullPath), StringComparison.OrdinalIgnoreCase))
+                    {
+                        _cfg.ListOrder[i] = Path.GetFileName(target);
+                        break;
+                    }
+                }
+            }
             return true;
         }
         catch (Exception ex)
@@ -1698,7 +1971,20 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         view.Items.Add(CheckMi("列表", _cfg.ViewMode == ViewMode.List, () => SetViewMode(ViewMode.List)));
         menu.Items.Add(view);
 
-        // 图标大小和自动排列只作用于图标视图；列表视图固定按名称顺序显示小图标
+        // 列表视图的排序方式：名称/修改时间一键排；拖动过行之后进入自定义顺序
+        var sort = new MenuItem { Header = "排序", IsEnabled = IsListView };
+        void SetListSort(ListSortKind kind)
+        {
+            _cfg.ListSort = kind;
+            App.Host.Save();
+            RefreshItems();
+        }
+        sort.Items.Add(CheckMi("按名称", _cfg.ListSort == ListSortKind.Name, () => SetListSort(ListSortKind.Name)));
+        sort.Items.Add(CheckMi("按修改时间", _cfg.ListSort == ListSortKind.Modified, () => SetListSort(ListSortKind.Modified)));
+        sort.Items.Add(CheckMi("自定义（拖动排序）", _cfg.ListSort == ListSortKind.Custom, () => { }));
+        menu.Items.Add(sort);
+
+        // 图标大小和自动排列只作用于图标视图；列表视图的排序方式在“排序”子菜单里
         var size = new MenuItem { Header = "图标大小", IsEnabled = !IsListView };
         var labels = new Dictionary<int, string> { { 32, "小" }, { 48, "中" }, { 96, "大" }, { 256, "特大" } };
         foreach (var pixels in IconSizes)
@@ -2069,8 +2355,17 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             // 目标是被拖条目自己或其后代文件夹：不接受落放，也不当作重排
             return;
         }
-        // 列表视图始终按名称顺序排列，不支持拖动重排
-        if (IsListView || _cfg.AutoArrange || CellUnder(e) is not { } cell)
+        // 列表视图：空白处悬停 = 准备重排（画插入线）；图标视图靠格子
+        if (IsListView)
+        {
+            if (ListDropIndex(e) is { } index)
+            {
+                e.Effects = EffectFor(e.AllowedEffects, DropAction.Move);
+                ShowDropIndex(index);
+            }
+            return;
+        }
+        if (_cfg.AutoArrange || CellUnder(e) is not { } cell)
         {
             return;
         }
@@ -2315,7 +2610,17 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
                         // 移进被拖条目自己/其后代文件夹：什么都不做
                         return;
                     }
-                    if (!IsListView && !_cfg.AutoArrange && CellUnder(e) is { } cell)
+                    if (IsListView)
+                    {
+                        if (ListDropIndex(e) is { } index)
+                        {
+                            e.Effects = EffectFor(e.AllowedEffects, DropAction.Move);
+                            _selfDropHandled = true;
+                            ReorderList(paths, index);
+                        }
+                        return;
+                    }
+                    if (!_cfg.AutoArrange && CellUnder(e) is { } cell)
                     {
                         e.Effects = EffectFor(e.AllowedEffects, DropAction.Move);
                         _selfDropHandled = true;
@@ -2526,9 +2831,56 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         _transparent = on;
         var ex = Native.GetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE);
         ex = on ? ex | Native.WS_EX_TRANSPARENT : ex & ~Native.WS_EX_TRANSPARENT;
+        var addedLayered = false;
+        if (on && RenderCompat.SoftwareRendering && (ex & Native.WS_EX_LAYERED) == 0)
+        {
+            // 兼容模式窗口不是分层窗口，WS_EX_TRANSPARENT 只对本线程窗口生效，穿透会失效；
+            // 补 WS_EX_LAYERED 并把 alpha 设为 255（保持完全不透明，不进入逐帧软绘的分层合成路径）
+            ex |= Native.WS_EX_LAYERED;
+            addedLayered = true;
+            _forceLayered = true;
+        }
         Native.SetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE, ex);
+        if (addedLayered)
+        {
+            Native.SetLayeredWindowAttributes(_hwnd, 0, 255, Native.LWA_ALPHA);
+        }
         Native.SetWindowPos(_hwnd, IntPtr.Zero, 0, 0, 0, 0,
             Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED);
+    }
+
+    // 兼容模式：穿透开启过一次后置位，StyleGuard 据此在原生子类过程里保住 WS_EX_LAYERED
+    private bool _forceLayered;
+    private Native.WndProcDelegate? _styleGuardProc; // 防委托被 GC 回收
+    private IntPtr _origWndProc;
+
+    /// 兼容模式（软渲染）：原生子类化窗口过程。WPF 的 HwndTarget 处理 WM_STYLECHANGING 时会把
+    /// WS_EX_LAYERED 清掉（注释原话 "prevents an external program from making us system-layered"），
+    /// 而兼容模式的鼠标穿透必须靠 LAYERED 才能跨进程生效；这里拦下该消息不转发给 WPF，
+    /// 自己把 LAYERED 位写回。其余消息全部原样转给 WPF。
+    private void InstallStyleGuard()
+    {
+        if (!RenderCompat.SoftwareRendering || _hwnd == IntPtr.Zero || _styleGuardProc != null)
+        {
+            return;
+        }
+        _origWndProc = new IntPtr(Native.GetWindowLongPtr(_hwnd, Native.GWLP_WNDPROC));
+        _styleGuardProc = (h, m, w, l) =>
+        {
+            if (m == Native.WM_STYLECHANGING)
+            {
+                if (w == new IntPtr(Native.GWL_EXSTYLE) && _forceLayered)
+                {
+                    var ss = Marshal.PtrToStructure<Native.STYLESTRUCT>(l);
+                    ss.StyleNew |= (uint)Native.WS_EX_LAYERED;
+                    Marshal.StructureToPtr(ss, l, false);
+                }
+                return IntPtr.Zero;
+            }
+            return Native.CallWindowProc(_origWndProc, h, m, w, l);
+        };
+        var ptr = Marshal.GetFunctionPointerForDelegate(_styleGuardProc);
+        Native.SetWindowLongPtr(_hwnd, Native.GWLP_WNDPROC, ptr);
     }
 
     #endregion
