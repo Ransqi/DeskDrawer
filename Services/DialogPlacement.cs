@@ -39,6 +39,29 @@ internal static class DialogPlacement
         };
     }
 
+    /// <summary>
+    /// Positions a window centered on the monitor that contains the reference point, before it is shown.
+    /// Use this for windows with a fixed XAML Width/Height: CenterOn can only reposition after the first
+    /// render, so the window would flash at its default position for a moment before jumping into place.
+    /// </summary>
+    public static void CenterOnBeforeShow(Window window, Native.POINT reference)
+    {
+        var monitor = Native.MonitorFromPoint(reference, Native.MONITOR_DEFAULTTONEAREST);
+        var info = new Native.MONITORINFO { cbSize = Marshal.SizeOf<Native.MONITORINFO>() };
+        if (!Native.GetMonitorInfo(monitor, ref info))
+        {
+            return;
+        }
+        // 工作区是物理像素，换算成 WPF 的设备无关单位
+        var scale = ScreenHelper.GetScale(reference);
+        var workLeft = info.rcWork.Left / scale;
+        var workTop = info.rcWork.Top / scale;
+        var workWidth = (info.rcWork.Right - info.rcWork.Left) / scale;
+        var workHeight = (info.rcWork.Bottom - info.rcWork.Top) / scale;
+        window.Left = workLeft + Math.Max(0, (workWidth - window.Width) / 2);
+        window.Top = workTop + Math.Max(0, (workHeight - window.Height) / 2);
+    }
+
     /// The current cursor position, used as the reference point for where the user is working.
     public static Native.POINT CursorPoint()
     {

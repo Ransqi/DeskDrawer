@@ -558,6 +558,10 @@ namespace DeskDrawer
             {
                 _settings.Activate();
             }
+            // 托盘双击时本进程不在前台，普通的 Show/Activate 会被系统拒绝激活，
+            // 窗口显示出来但不带前台焦点，随后被桌面层压住，看起来像“闪一下就最小化”；
+            // 这里借前台线程强制把设置窗口顶到前台（含最小化时还原）
+            Native.ForceForeground(new System.Windows.Interop.WindowInteropHelper(_settings).Handle);
         }
 
         /// Refreshes the settings window's folder list when it is open (called after a folder's settings were changed elsewhere).

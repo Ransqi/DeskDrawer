@@ -21,8 +21,9 @@ public partial class SettingsWindow : Window
     public SettingsWindow()
     {
         InitializeComponent();
-        // 居中到光标所在的显示器：用户从托盘或哪个屏幕唤出设置，窗口就出现在哪里
-        DialogPlacement.CenterOn(this, DialogPlacement.CursorPoint());
+        // 居中到光标所在的显示器：用户从托盘或哪个屏幕唤出设置，窗口就出现在哪里。
+        // 宽高是 XAML 固定值，可以在 Show 之前就定位，避免先在默认位置闪一下再跳过来
+        DialogPlacement.CenterOnBeforeShow(this, DialogPlacement.CursorPoint());
         WindowTheme.ApplyTitleBar(this);
         TxtConfigPath.Text = App.Host.Config.ConfigPath;
         // 页脚版本号运行时读程序集版本（csproj 的 Version），发版不用再手改 XAML
