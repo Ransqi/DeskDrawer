@@ -58,7 +58,7 @@ Launching the app again (or double-clicking its tray icon) opens the Settings wi
 | Cover / not cover the desktop | Each panel can be either **floating overlay** or **click-through** (panel stays visible, but clicks on blank areas fall through to the desktop) |
 | Launch without opening | Icons in a panel launch on double-click; single-click selects, Enter opens |
 | **Filenames look and rename like the Windows desktop** | Labels are measured and wrapped with the system icon title font: breaks at spaces first (CJK breaks between characters), over-long words split between characters, at most two lines with `...` at the end of the second line. Clicking the filename of an already-selected icon opens an in-place rename box with only the base name selected (Enter commits, Esc cancels, clicking elsewhere commits; double-click still opens) |
-| **List view** | Switch a panel to a compact single-column list from its menu under "View ▸ List" (small icon + filename + modification time on the right, folders first, sorted by name) — handy when a folder holds many items. Selection, band-select, in-place rename, drag in / out and dropping onto subfolders all keep working; "View ▸ Icon" returns to the icon grid with your manual placements preserved |
+| **List view** | Switch a panel to a compact single-column list from its menu under "View ▸ List" (small icon + filename + modification time on the right) — handy when a folder holds many items. One-click sorting by name / modification time, or drag rows to rearrange freely (saved as a custom order). Selection, band-select, in-place rename, drag in / out and dropping onto subfolders all keep working; "View ▸ Icon" returns to the icon grid with your manual placements preserved |
 | **Band-select inside panels** | Hold the left button on a panel's blank area and drag to band-select multiple icons, just like Explorer; Ctrl+A selects all, Delete batch-deletes, Enter batch-opens |
 | **Customizable drag in / drag out** | A global default plus per-panel overrides: move / copy / create shortcut / ask every time (drag in) |
 | **Shell context-menu integration** | Right-click a file / folder / blank desktop area → "DeskDrawer ▸" to stow files and folders into a chosen drawer, put a folder on the desktop, or show/hide all panels in one click |
@@ -86,7 +86,7 @@ Launching the app again (or double-clicking its tray icon) opens the Settings wi
 | F2 | Rename the drawer (renames the selected icon if one is selected) |
 | Ctrl + V | Paste files from the clipboard into the folder |
 
-Position, size, collapsed state, display mode, view (icons / list), icon size, and background opacity are all saved automatically and restored on restart.
+Position, size, collapsed state, display mode, view (icons / list), list sort order, icon size, and background opacity are all saved automatically and restored on restart.
 "Remove from desktop" only removes the panel — files in the folder are **not deleted**.
 
 Snap rules:
@@ -103,7 +103,7 @@ Snap rules:
 |---|---|
 | Double-click | Open (programs, files, shortcuts, folders, URL shortcuts) |
 | Single click | Select; Ctrl+click toggles multi-select, Shift+click range-selects, arrow keys move (Shift+arrow extends) |
-| Left-click the filename of a selected icon | **Rename in place**, just like the Windows desktop: the first click on an unselected icon only selects it; clicking the selected icon's filename again opens an edit box with the base name selected (extension excluded). Enter commits, Esc cancels, clicking elsewhere commits; double-clicking the filename still opens the item |
+| Left-click the filename of a selected icon | **Rename in place**, just like the Windows desktop: the first click on an unselected icon only selects it; clicking the selected icon's filename again opens an edit box with the base name selected (extension excluded); the edit box is as wide as the label and wraps long names onto multiple lines, centered. Enter commits, Esc cancels, clicking elsewhere commits; double-clicking the filename still opens the item |
 | Hold and drag on blank area | **Band-select** (like Explorer); hold Ctrl while dragging from blank area to add to the selection |
 | Click the desktop | Clears the panel's selection (just like Explorer clearing its icon selection on a desktop click); also applies when a blank-area click passes through in click-through mode |
 | Ctrl + A | Select all |
@@ -119,11 +119,11 @@ Snap rules:
 
 ### List View
 
-The panel menu's "View ▸ List" switches a panel to a compact single-column list: each row is a 20px small icon + filename (ellipsis when too long) + the local modification time shown in muted grey on the right (`yyyy/MM/dd HH:mm`, minute precision, refreshed automatically by the folder watcher when file contents change), always sorted by name with folders first, independent of the icon size presets; "Icon size" and "Auto arrange icons" are disabled in list view. The choice is saved per panel and restored on restart.
+The panel menu's "View ▸ List" switches a panel to a compact single-column list: each row is a 20px small icon + filename (ellipsis when too long) + the local modification time shown in muted grey on the right (`yyyy/MM/dd HH:mm`, minute precision, refreshed automatically by the folder watcher when file contents change), shown in the order chosen under the "Sort" menu (by name / by modification time / custom drag order), independent of the icon size presets; "Icon size" and "Auto arrange icons" are disabled in list view. The choice is saved per panel and restored on restart.
 
 - Click / Ctrl / Shift multi-select, band-select on blank areas, Ctrl+A, cut / copy / paste, context menu, Delete, Enter, double-click to open and clicking a filename to rename in place all work just like in icon view.
 - Dragging an item onto a **subfolder row** moves it into that subfolder, both when organizing inside the panel and when dragging in from outside.
-- Drag-to-rearrange is not available in list view; switching back via "View ▸ Icon" preserves the manual icon placements.
+- **Sorting**: switching to list view shows two sort buttons in the title bar — click to sort at once, click the same one again to flip ascending / descending (the ↑↓ arrow shows the current direction); the menu's "Sort ▸ By name / By modification time" does the same. Dragging an item to the insertion line between rows rearranges it freely, after which the list switches to the saved "custom" order (kept across renames); you can switch back to name / modification time sorting at any time.
 
 ### Drag & Drop Rules
 
