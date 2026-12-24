@@ -7,8 +7,12 @@ namespace DeskDrawer.Services;
 public static class Native
 {
     public const int GWL_EXSTYLE = -20;
+    public const int GWLP_WNDPROC = -4;
+    public const int WM_STYLECHANGING = 0x007C;
     public const long WS_EX_TOPMOST = 0x00000008L;
     public const long WS_EX_TRANSPARENT = 0x00000020L;
+    public const long WS_EX_LAYERED = 0x00080000L;
+    public const uint LWA_ALPHA = 0x2;
     public const long WS_EX_TOOLWINDOW = 0x00000080L;
     public const long WS_EX_NOACTIVATE = 0x08000000L;
     public const long WS_EX_APPWINDOW = 0x00040000L;
@@ -238,6 +242,59 @@ public static class Native
     public static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    public static extern bool BringWindowToTop(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint GetCurrentThreadId();
+
+    /// Shows a normal window and activates it.
+    public const int SW_RESTORE = 9;
+
+    /// <summary>
+    /// Forces a window to the foreground even when the calling process is not the foreground process.
+    /// When a background process (e.g. woken by a tray double-click while explorer is in the foreground) calls
+    /// SetForegroundWindow, the system silently refuses it and the window opens without activation. Attaching
+    /// to the foreground window's input thread makes the system treat the call as coming from the foreground.
+    /// </summary>
+    public static void ForceForeground(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd))
+        {
+            return;
+        }
+        var foreground = GetForegroundWindow();
+        if (foreground == hwnd)
+        {
+            return;
+        }
+        var foregroundThread = foreground != IntPtr.Zero ? GetWindowThreadProcessId(foreground, out _) : 0;
+        var thisThread = GetCurrentThreadId();
+        var attached = foregroundThread != 0 && foregroundThread != thisThread && AttachThreadInput(thisThread, foregroundThread, true);
+        try
+        {
+            ShowWindow(hwnd, SW_RESTORE);
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+        }
+        finally
+        {
+            if (attached)
+            {
+                AttachThreadInput(thisThread, foregroundThread, false);
+            }
+        }
+    }
+
+    [DllImport("user32.dll")]
     public static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
 
     [DllImport("user32.dll")]
@@ -417,6 +474,27 @@ public static class Native
 
     [DllImport("gdi32.dll")]
     public static extern bool DeleteObject(IntPtr hObject);
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreateRoundRectRgn(int x1, int y1, int x2, int y2, int cx, int cy);
+
+    /// 成功后区域归系统所有（不得 DeleteObject）；失败时返回 0，调用方负责 DeleteObject
+    [DllImport("user32.dll")]
+    public static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
+
+    [DllImport("user32.dll")]
+    public static extern bool SetLayeredWindowAttributes(IntPtr hWnd, uint crKey, byte alpha, uint dwFlags);
+
+    public struct STYLESTRUCT
+    {
+        public uint StyleOld;
+        public uint StyleNew;
+    }
+
+    public delegate IntPtr WndProcDelegate(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", EntryPoint = "CallWindowProcW")]
+    public static extern IntPtr CallWindowProc(IntPtr lpPrevWndFunc, IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
     /// 读取 HBITMAP 的宽高（height 已取绝对值）；失败返回 false
     public static bool GetBitmapDimensions(IntPtr hbmp, out int width, out int height)
