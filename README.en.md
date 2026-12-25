@@ -123,7 +123,7 @@ The panel menu's "View ▸ List" switches a panel to a compact single-column lis
 
 - Click / Ctrl / Shift multi-select, band-select on blank areas, Ctrl+A, cut / copy / paste, context menu, Delete, Enter, double-click to open and clicking a filename to rename in place all work just like in icon view.
 - Dragging an item onto a **subfolder row** moves it into that subfolder, both when organizing inside the panel and when dragging in from outside.
-- **Sorting**: switching to list view shows two sort buttons in the title bar — click to sort at once, click the same one again to flip ascending / descending (the ↑↓ arrow shows the current direction); the menu's "Sort ▸ By name / By modification time" does the same. Dragging an item to the insertion line between rows rearranges it freely, after which the list switches to the saved "custom" order (kept across renames); you can switch back to name / modification time sorting at any time.
+- **Sorting**: switching to list view shows two sort buttons in the title bar — the name button shows an A/Z letter glyph and the time button a clock face, sized to match; click to sort at once, click the same one again to flip ascending / descending (the ↑↓ arrow shows the current direction); the menu's "Sort ▸ By name / By modification time" does the same. Dragging an item to the insertion line between rows rearranges it freely, after which the list switches to the saved "custom" order (kept across renames); you can switch back to name / modification time sorting at any time.
 
 ### Drag & Drop Rules
 
