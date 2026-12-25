@@ -448,32 +448,24 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     private static readonly Brush InactiveSortTextBrush = new SolidColorBrush(Color.FromArgb(0xD0, 0xFF, 0xFF, 0xFF));
     private static readonly Brush SortPressedBrush = new SolidColorBrush(Color.FromArgb(0x40, 0x7E, 0xB2, 0xF0));
 
-    /// 名称排序按钮的字母图标：把 A/Z 的文字轮廓转成几何（镂空描边），升序显示 A、降序显示 Z。
-    private System.Windows.Shapes.Path? _sortLetter;
-    private Geometry? _letterA;
-    private Geometry? _letterZ;
+    /// 名称排序按钮的字母图标：直接显示字符 A/Z（无描边等特殊效果），升序显示 A、降序显示 Z。
+    private System.Windows.Controls.TextBlock? _sortLetterText;
 
     private void BuildSortLetterGlyph()
     {
-        var typeface = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
-        Geometry Letter(string text)
+        // 字号 14 的 A/Z 略小于时钟圆面（13px）但分量接近；实测字母比圆心偏下，用 1px 位移往上提对齐
+        _sortLetterText = new System.Windows.Controls.TextBlock
         {
-            var formatted = new FormattedText(text, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-                typeface, 10, Brushes.Black, VisualTreeHelper.GetDpi(this).PixelsPerDip);
-            return formatted.BuildGeometry(new Point(0, 0));
-        }
-        _letterA = Letter("A");
-        _letterZ = Letter("Z");
-        _sortLetter = new System.Windows.Shapes.Path
-        {
-            Data = _letterA,
-            StrokeThickness = 1,
-            Stroke = InactiveSortTextBrush,
-            Fill = Brushes.Transparent,
+            Text = "A",
+            FontFamily = new FontFamily("Segoe UI"),
+            FontSize = 14,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = InactiveSortTextBrush,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
+            RenderTransform = new System.Windows.Media.TranslateTransform(0, -1),
         };
-        SortNameGlyphHost.Children.Add(_sortLetter);
+        SortNameGlyphHost.Children.Add(_sortLetterText);
     }
 
     private void UpdateSortButtons()
@@ -486,12 +478,11 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         SortTimeButton.Background = Brushes.Transparent;
         SortNameGlyphHost.Visibility = IsListView ? Visibility.Visible : Visibility.Collapsed;
         // 名称按钮：升序显示 A、降序显示 Z（倒序只在名称排序生效时成立，修改时间排序不带动字母变化）
-        if (_sortLetter != null && _letterA != null && _letterZ != null)
+        if (_sortLetterText != null)
         {
             var showZ = nameActive && !asc;
-            _sortLetter.Data = showZ ? _letterZ : _letterA;
-            _sortLetter.Stroke = nameActive ? Brushes.White : InactiveSortTextBrush;
-            _sortLetter.StrokeThickness = nameActive ? 1.2 : 1;
+            _sortLetterText.Text = showZ ? "Z" : "A";
+            _sortLetterText.Foreground = nameActive ? Brushes.White : InactiveSortTextBrush;
         }
         // 时间按钮：手绘时钟，升序指针指向 12 点、降序指向 6 点
         var clockBrush = timeActive ? Brushes.White : InactiveSortTextBrush;
