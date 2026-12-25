@@ -13,7 +13,7 @@
     <AssemblyName>DeskDrawer</AssemblyName>
     <RootNamespace>DeskDrawer</RootNamespace>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <Version>1.7.0</Version>
+    <Version>1.7.1</Version>
     <Product>桌面抽屉</Product>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <!-- 只用 WinForms 的 NotifyIcon，不走 WinForms 窗口；DPI 由清单里的 PerMonitorV2 负责 -->
