@@ -10,7 +10,7 @@
 # 每段操作结束后把光标放回原处。
 param(
     [string]$Exe = (Join-Path $PSScriptRoot '..\bin\Debug\net10.0-windows\DeskDrawer.exe'),
-    [string]$Tests = 'zorder,hit,watch,launch,launchfile,delete,collapse,missing,rename,labelrename,menu,move,resize,snap,multiselect,deskclear,dragout,dragsettings,ctxmenu,arrange,listview,todo,theme,settings,manage,autostart',
+    [string]$Tests = 'zorder,hit,watch,launch,launchfile,delete,collapse,missing,rename,labelrename,menu,move,resize,snap,multiselect,deskclear,dragout,dragsettings,ctxmenu,arrange,listview,viewbutton,todo,theme,settings,manage,autostart',
     [switch]$KeepRunning
 )
 
@@ -2272,6 +2272,105 @@ function Test-ListView {
     Save-Shot $p 'listview-back-to-icon'
 }
 
+# ---------------------------------------------------------------- 测试：视图循环按钮
+# 标题栏"⋯"左侧的循环按钮：真实鼠标点击按 图标 → 列表 → 待办 → 图标 顺序切换，
+# 每步核对配置落盘 + 内容区渲染；列表视图下用排序字母"A"文本核对 排序按钮 < 循环按钮 < ⋯ 的左右次序。
+function Test-ViewButton {
+    $dir = Join-Path $DataRoot 'ViewCycle'
+    if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    foreach ($n in 'v1', 'v2', 'v3', 'v4') { Set-Content -Path (Join-Path $dir "$n.txt") -Value $n }
+    # 预写两条待办：切到待办视图时有行可渲染（否则空列表连复选框都没有）
+    [IO.File]::WriteAllText((Join-Path $dir '待办.md'), "- [ ] 买牛奶`r`n- [x] 交报告`r`n", (New-Object System.Text.UTF8Encoding($false)))
+    & $Exe --data-dir "`"$DataRoot`"" --add-folder "`"$dir`"" | Out-Null
+    $p = Wait-Window 'ViewCycle' 10000
+    Check ($p -ne [IntPtr]::Zero) '--add-folder ViewCycle：出现标题为 ViewCycle 的面板'
+    if ($p -eq [IntPtr]::Zero) { return }
+    Start-Sleep -Milliseconds 1500
+    function Cycle-Panel { return @((Read-Config).folders | Where-Object { $_.directory -like '*\ViewCycle' })[0] }
+    # 只按 AutomationId（WPF 里等于 x:Name）找元素，不限控件类型
+    function Find-Named([IntPtr]$root, [string]$id) {
+        $el = [System.Windows.Automation.AutomationElement]::FromHandle($root)
+        if (-not $el) { return $null }
+        $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
+        return $el.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+    }
+    # 标题栏的 ⋯ 文本（MoreButton 里唯一带自动化 Peer 的元素），作 ⋯ 按钮的定位锚点
+    function More-Text([IntPtr]$panel) {
+        return @(Find-Elements $panel ([System.Windows.Automation.ControlType]::Text) | Where-Object { $_.Current.Name -eq '⋯' })[0]
+    }
+    function Click-Named([IntPtr]$panel, [string]$id, [string]$label) {
+        $b = Find-Named $panel $id
+        if (-not $b) { Check $false "${label}：UIA 找到 $id"; return $false }
+        $rc = $b.Current.BoundingRectangle
+        if ($rc.IsEmpty) { Check $false "${label}：$id 有有效矩形"; return $false }
+        $x = [int]($rc.Left + $rc.Width / 2); $y = [int]($rc.Top + $rc.Height / 2)
+        # 优先真实鼠标（在面板当前位置点，Aim 确认按钮没被别的窗口遮挡）；
+        # 按钮被遮挡时退到 UIA InvokePattern 直接触发 Click（按钮有自动化 Peer）。
+        # 成败用脚本块返回值带回：Invoke-WithMouse 是子作用域，里面给 $ok 赋值带不到外面
+        $mode = Invoke-WithMouse { if (Aim $panel $x $y) { Click-At $x $y; return 'mouse' } }
+        if ("$mode" -eq 'mouse') { Start-Sleep -Milliseconds 1600; return 'mouse' }
+        Info "$label：按钮被遮挡，退到 UIA Invoke（真实鼠标路径未覆盖）"
+        $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Start-Sleep -Milliseconds 1600
+        return 'invoke'
+    }
+    function Row-Single-Column([IntPtr]$panel, [string]$label) {
+        $items = @(Find-Elements $panel ([System.Windows.Automation.ControlType]::ListItem))
+        if ($items.Count -lt 4) { Check $false "${label}：找到 4 个条目（实际 $($items.Count)）"; return }
+        $lefts = @($items | ForEach-Object { [Math]::Round($_.Current.BoundingRectangle.Left) } | Sort-Object -Unique)
+        Check ($lefts.Count -eq 1) "${label}：条目排成单列行（列数 $($lefts.Count)）"
+    }
+    function Grid-Multi-Column([IntPtr]$panel, [string]$label) {
+        $items = @(Find-Elements $panel ([System.Windows.Automation.ControlType]::ListItem))
+        if ($items.Count -lt 4) { Check $false "${label}：找到 4 个条目（实际 $($items.Count)）"; return }
+        $lefts = @($items | ForEach-Object { [Math]::Round($_.Current.BoundingRectangle.Left) } | Sort-Object -Unique)
+        Check ($lefts.Count -gt 1) "${label}：条目排成图标网格（列数 $($lefts.Count)）"
+    }
+    function In-Todo-View([IntPtr]$panel, [string]$label) {
+        $checks = @(Find-Elements $panel ([System.Windows.Automation.ControlType]::CheckBox))
+        $edits = @(Find-Elements $panel ([System.Windows.Automation.ControlType]::Edit) | Where-Object { $_.Current.AutomationId -eq 'TodoInput' })
+        Check ($checks.Count -gt 0 -and $edits.Count -eq 1) "${label}：内容区是待办列表（勾选框 $($checks.Count) 个，新增框 $($edits.Count) 个）"
+    }
+
+    # 0) 初始图标视图：循环按钮在 ⋯ 左侧、同一行
+    $vb = Find-Named $p 'ViewButton'
+    $mt = More-Text $p
+    Check ($null -ne $vb) '标题栏有视图循环按钮（UIA 按 x:Name 可见）'
+    Check ($null -ne $mt) '标题栏能定位到 ⋯ 文本锚点'
+    if ($null -eq $vb -or $null -eq $mt) { return }
+    $rv = $vb.Current.BoundingRectangle; $rm = $mt.Current.BoundingRectangle
+    Check ($rv.Right -le $rm.Left + 2) "循环按钮在 ⋯ 左侧（view.right=$([int]$rv.Right) moreText.left=$([int]$rm.Left)）"
+    Check ([Math]::Abs(($rv.Top + $rv.Height / 2) - ($rm.Top + $rm.Height / 2)) -le 3) '循环按钮与 ⋯ 垂直居中对齐'
+    Save-Shot $p 'viewbutton-icon'
+
+    # 桌面挤不下空闲位置也能测：Click-Named 优先在面板当前位置走真实鼠标，按钮被遮挡才退到 UIA Invoke
+    # 1) 点一下：图标 → 列表，排序按钮出现在循环按钮左侧（整体左移）
+    $mode1 = Click-Named $p 'ViewButton' '第 1 击'
+    if (-not $mode1) { return }
+    Check ((Cycle-Panel).viewMode -eq 'List') "第 1 击切到列表视图并保存（实际 $((Cycle-Panel).viewMode)）"
+    Row-Single-Column $p '列表视图'
+    # 排序名称按钮的字母 A（SortButtons 里唯一带 Peer 的文本）右缘应仍在循环按钮左缘左边
+    $at = @(Find-Elements $p ([System.Windows.Automation.ControlType]::Text) | Where-Object { $_.Current.Name -eq 'A' })[0]
+    $vb2 = Find-Named $p 'ViewButton'; $mt2 = More-Text $p
+    if ($null -eq $at -or $null -eq $vb2 -or $null -eq $mt2) { Check $false '列表视图：排序字母、循环按钮、⋯ 文本都可见'; return }
+    Check ($at.Current.BoundingRectangle.Right -le $vb2.Current.BoundingRectangle.Left + 2 -and
+           $vb2.Current.BoundingRectangle.Right -le $mt2.Current.BoundingRectangle.Left + 2) '排序按钮左移到循环按钮左侧（字母右缘 ≤ 循环按钮左缘 ≤ ⋯ 左缘）'
+    Save-Shot $p 'viewbutton-list'
+
+    # 2) 再点：列表 → 待办
+    if (-not (Click-Named $p 'ViewButton' '第 2 击')) { return }
+    Check ((Cycle-Panel).viewMode -eq 'Todo') "第 2 击切到待办视图并保存（实际 $((Cycle-Panel).viewMode)）"
+    In-Todo-View $p '待办视图'
+    Save-Shot $p 'viewbutton-todo'
+
+    # 3) 再点：待办 → 图标，一轮闭环
+    if (-not (Click-Named $p 'ViewButton' '第 3 击')) { return }
+    Check ((Cycle-Panel).viewMode -eq 'Icon') "第 3 击回到图标视图并保存（实际 $((Cycle-Panel).viewMode)）"
+    Grid-Multi-Column $p '回到图标视图'
+    Save-Shot $p 'viewbutton-back-to-icon'
+}
+
 # ---------------------------------------------------------------- 测试：待办视图
 # 预置 待办.md + 一个待办面板：第一段纯 UIA 核对渲染、勾选写回、外部修改同步、重启保持与视图渲染切换；
 # 桌面有空闲位置时第二段用真实鼠标键盘覆盖新增、原地编辑、删除撤销、拖动排序、菜单切视图、清除已完成；
@@ -2919,6 +3018,7 @@ try {
             'ctxmenu' { Test-CtxMenu }
             'arrange' { Test-Arrange }
             'listview' { Test-ListView }
+            'viewbutton' { Test-ViewButton }
             'todo' { Test-Todo }
             'settings' { Test-Settings }
             'theme' { Test-Theme }
