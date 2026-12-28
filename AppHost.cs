@@ -23,9 +23,11 @@ namespace DeskDrawer
         private EventWaitHandle? _showEvent;
         private EventWaitHandle? _requestEvent;
         private EventWaitHandle? _exitEvent;
+        private EventWaitHandle? _killEvent;
         private RegisteredWaitHandle? _showRegistration;
         private RegisteredWaitHandle? _requestRegistration;
         private RegisteredWaitHandle? _exitRegistration;
+        private RegisteredWaitHandle? _killRegistration;
         private DispatcherTimer? _queueTimer;
 
         public AppSettings Settings => Config.Settings;
@@ -111,8 +113,14 @@ namespace DeskDrawer
                 _requestEvent, (_, _) => AppDispatcher.BeginInvoke(new Action(ScheduleProcessQueue)), null, -1, false);
             _exitRegistration = ThreadPool.RegisterWaitForSingleObject(
                 _exitEvent, (_, _) => AppDispatcher.BeginInvoke(new Action(() => Application.Current.Shutdown())), null, -1, false);
+            // 自己的「被新实例关闭」开关：按 pid 命名（见 CloseOldInstances），收到就和托盘退出一样保存配置后关闭
+            _killEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\DeskDrawer_Kill_" + Environment.ProcessId);
+            _killRegistration = ThreadPool.RegisterWaitForSingleObject(
+                _killEvent, (_, _) => AppDispatcher.BeginInvoke(new Action(() => Application.Current.Shutdown())), null, -1, false);
 
             Log.Init(dataDir);
+            // 多实例并存会互抢桌面层级、饿死配置的防抖保存：新实例启动时把还在运行的旧实例关掉，谁最后启动谁留下
+            CloseOldInstances();
             Config = new ConfigService(dataDir);
             Config.Load();
             ThemeService.Apply(Settings.Theme);
@@ -215,6 +223,9 @@ namespace DeskDrawer
                     }
                     case "--new-folder":
                         requests.Add(new AppRequest { Type = "newFolder" });
+                        break;
+                    case "--new-todo":
+                        requests.Add(new AppRequest { Type = "newTodo" });
                         break;
                     case "--toggle-panels":
                         requests.Add(new AppRequest { Type = "togglePanels" });
@@ -368,6 +379,9 @@ namespace DeskDrawer
                 case "newFolder":
                     NewFolderDialog();
                     break;
+                case "newTodo":
+                    NewTodoDialog();
+                    break;
                 case "togglePanels":
                     TogglePanels();
                     break;
@@ -390,6 +404,92 @@ namespace DeskDrawer
 
         private FolderConfig? FindFolder(string? id) =>
             id == null ? null : Config.Config.Folders.FirstOrDefault(f => f.Id == id);
+
+        /// 多实例并存会互抢桌面层级、饿死配置的防抖保存，所以只留最后启动的实例：按进程名找出还在运行的旧实例
+        /// （含更名前的 DesktopFolders.exe），让它们保存配置后退出。认「按 pid 命名的关闭开关」的实现会优雅退出；
+        /// 更早的版本没有这个开关，等不到就强杀（最多丢最后一次防抖保存，配置文件本身是原子替换的）。
+        private void CloseOldInstances()
+        {
+            int sessionId;
+            try
+            {
+                sessionId = Process.GetCurrentProcess().SessionId;
+            }
+            catch (Exception ex)
+            {
+                // 读不到会话信息就不做跨实例清理：误杀别的会话的实例比留着打架更糟
+                Log.Error("读取当前会话失败，跳过旧实例清理", ex);
+                return;
+            }
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                Path.GetFileNameWithoutExtension(ExePath),
+                "DesktopFolders",
+            };
+            var others = new List<Process>();
+            foreach (var name in names)
+            {
+                foreach (var process in Process.GetProcessesByName(name))
+                {
+                    try
+                    {
+                        if (process.Id != Environment.ProcessId && process.SessionId == sessionId)
+                        {
+                            others.Add(process);
+                        }
+                        else
+                        {
+                            process.Dispose();
+                        }
+                    }
+                    catch
+                    {
+                        // 刚退出或读不到信息：不碰它
+                        process.Dispose();
+                    }
+                }
+            }
+            foreach (var process in others)
+            {
+                var pid = 0;
+                try
+                {
+                    pid = process.Id;
+                    process.Refresh();
+                    if (process.HasExited)
+                    {
+                        continue;
+                    }
+                    var signaled = false;
+                    try
+                    {
+                        using var kill = EventWaitHandle.OpenExisting("Local\\DeskDrawer_Kill_" + pid);
+                        kill.Set();
+                        signaled = true;
+                    }
+                    catch (Exception ex) when (ex is WaitHandleCannotBeOpenedException or UnauthorizedAccessException)
+                    {
+                        // 打不开开关：多半是还没有这个机制的旧版本
+                    }
+                    if (signaled && process.WaitForExit(5000))
+                    {
+                        Log.Info("旧实例已保存配置并退出: pid " + pid);
+                        continue;
+                    }
+                    process.Kill();
+                    process.WaitForExit(3000);
+                    Log.Info("旧实例未响应，已强制结束: pid " + pid);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("关闭旧实例失败: pid " + pid, ex);
+                }
+                finally
+                {
+                    process.Dispose();
+                }
+            }
+        }
 
         /// Lets the caller of --exit (the uninstaller) wait until the main instance has actually exited.
         private static void WaitForMainInstanceExit()
@@ -489,14 +589,25 @@ namespace DeskDrawer
             Config.SaveDebounced();
         }
 
-        public void NewFolderDialog()
+        public void NewFolderDialog() => CreatePanelDialog(todo: false);
+
+        /// Shows the "新建待办" dialog and creates a panel that starts in the to-do view.
+        public void NewTodoDialog() => CreatePanelDialog(todo: true);
+
+        /// Shared by the two "new" entry points: asks for a name + storage directory, then creates the directory and the panel.
+        private void CreatePanelDialog(bool todo)
         {
-            var dialog = FolderEditDialog.ShowNew(DialogPlacement.CursorPoint());
+            var dialog = FolderEditDialog.ShowNew(DialogPlacement.CursorPoint(), todo);
             if (dialog == null)
             {
                 return;
             }
             var cfg = NewFolderConfig(dialog.FolderName, dialog.DirectoryPath);
+            // 待办面板就是一个普通面板，只是视图不同
+            if (todo)
+            {
+                cfg.ViewMode = ViewMode.Todo;
+            }
             try
             {
                 Directory.CreateDirectory(cfg.Directory);
@@ -641,13 +752,14 @@ namespace DeskDrawer
             Config?.SaveNow();
             Tray?.Dispose();
             DesktopLayer.Instance.Dispose();
-            foreach (var registration in new[] { _showRegistration, _requestRegistration, _exitRegistration })
+            foreach (var registration in new[] { _showRegistration, _requestRegistration, _exitRegistration, _killRegistration })
             {
                 registration?.Unregister(null);
             }
             (_showEvent as IDisposable)?.Dispose();
             (_requestEvent as IDisposable)?.Dispose();
             (_exitEvent as IDisposable)?.Dispose();
+            (_killEvent as IDisposable)?.Dispose();
             // 注意：不要在这里 ReleaseMutex——第二实例创建 Mutex 时并未获得所有权，
             // 对不属于自己的 Mutex 调 ReleaseMutex 会抛异常并弹错误框；进程退出会自动释放
         }
