@@ -405,9 +405,9 @@ namespace DeskDrawer
         private FolderConfig? FindFolder(string? id) =>
             id == null ? null : Config.Config.Folders.FirstOrDefault(f => f.Id == id);
 
-        /// 多实例并存会互抢桌面层级、饿死配置的防抖保存，所以只留最后启动的实例：按进程名找出还在运行的旧实例
-        /// （含更名前的 DesktopFolders.exe），让它们保存配置后退出。认「按 pid 命名的关闭开关」的实现会优雅退出；
-        /// 更早的版本没有这个开关，等不到就强杀（最多丢最后一次防抖保存，配置文件本身是原子替换的）。
+        /// 多实例并存会互抢桌面层级、饿死配置的防抖保存，所以只留最后启动的实例：按进程名找出还在运行的旧实例，
+        /// 让它们保存配置后退出。认「按 pid 命名的关闭开关」的实现会优雅退出；更早的版本没有这个开关，等不到就
+        /// 强杀（最多丢最后一次防抖保存，配置文件本身是原子替换的）。
         private void CloseOldInstances()
         {
             int sessionId;
@@ -421,32 +421,29 @@ namespace DeskDrawer
                 Log.Error("读取当前会话失败，跳过旧实例清理", ex);
                 return;
             }
-            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                Path.GetFileNameWithoutExtension(ExePath),
-                "DesktopFolders",
-            };
+            // 进程名有三种形态：DeskDrawer（安装/开发版）、DesktopFolders（更名前）、
+            // DeskDrawer-<版本>-win-x64（zip 便携版）——不能只拿自己的 exe 名找，便携版名里带版本号
             var others = new List<Process>();
-            foreach (var name in names)
+            foreach (var process in Process.GetProcesses())
             {
-                foreach (var process in Process.GetProcessesByName(name))
+                try
                 {
-                    try
+                    var name = process.ProcessName;
+                    if (process.Id != Environment.ProcessId && process.SessionId == sessionId
+                        && (name.Equals("DesktopFolders", StringComparison.OrdinalIgnoreCase)
+                            || name.StartsWith("DeskDrawer", StringComparison.OrdinalIgnoreCase)))
                     {
-                        if (process.Id != Environment.ProcessId && process.SessionId == sessionId)
-                        {
-                            others.Add(process);
-                        }
-                        else
-                        {
-                            process.Dispose();
-                        }
+                        others.Add(process);
                     }
-                    catch
+                    else
                     {
-                        // 刚退出或读不到信息：不碰它
                         process.Dispose();
                     }
+                }
+                catch
+                {
+                    // 刚退出或读不到信息：不碰它
+                    process.Dispose();
                 }
             }
             foreach (var process in others)
