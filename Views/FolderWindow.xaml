@@ -281,6 +281,32 @@
       </Setter>
     </Style>
 
+    <!-- 标题栏的工具按钮（视图循环）：透明底 + 悬停加亮，与 ⋯ / 折叠按钮的 Border 观感一致；
+         用真 Button 是为了有自动化 Peer（UIA 按 x:Name 能看到它），Border 不会出现在 UIA 树里 -->
+    <Style x:Key="TitleToolButton" TargetType="Button">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="4">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="#1FFFFFFF" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <Style x:Key="TodoItemStyle" TargetType="ListBoxItem">
       <Setter Property="Foreground" Value="#F2FFFFFF" />
       <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -447,8 +473,44 @@
                 </Grid>
               </Border>
             </StackPanel>
+            <!-- 视图循环按钮：点一下按 图标 → 列表 → 待办 顺序切到下一视图；
+                 图标显示的是"点一下会去到的视图"（列表行 / 勾选 / 格子），提示文字同步说明，见 UpdateViewButton -->
+            <Button x:Name="ViewButton" Width="24" Height="22" Style="{StaticResource TitleToolButton}"
+                    Tag="Interactive" Margin="3,0,0,0"
+                    ToolTip="切换视图" AutomationProperties.Name="切换视图"
+                    Click="ViewButton_Click">
+              <Grid Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <!-- 图标视图字形：2×2 四个小格子 -->
+                <Grid x:Name="ViewIconGlyph" Visibility="Collapsed">
+                  <Grid.RowDefinitions>
+                    <RowDefinition />
+                    <RowDefinition />
+                  </Grid.RowDefinitions>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition />
+                  </Grid.ColumnDefinitions>
+                  <Rectangle Width="6" Height="6" RadiusX="1.5" RadiusY="1.5" Fill="#D0FFFFFF"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <Rectangle Grid.Row="0" Grid.Column="1" Width="6" Height="6" RadiusX="1.5" RadiusY="1.5" Fill="#D0FFFFFF"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <Rectangle Grid.Row="1" Grid.Column="0" Width="6" Height="6" RadiusX="1.5" RadiusY="1.5" Fill="#D0FFFFFF"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <Rectangle Grid.Row="1" Grid.Column="1" Width="6" Height="6" RadiusX="1.5" RadiusY="1.5" Fill="#D0FFFFFF"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+                <!-- 列表视图字形：三条横行 -->
+                <Path x:Name="ViewListGlyph" Data="M1,2.5 L13,2.5 M1,7 L13,7 M1,11.5 L13,11.5" Stretch="None"
+                      Stroke="#D0FFFFFF" StrokeThickness="1.6"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed" />
+                <!-- 待办视图字形：一个勾选 -->
+                <Path x:Name="ViewTodoGlyph" Data="M1.5,7.5 L5.5,11.5 L12.5,2.5" Stretch="None"
+                      Stroke="#D0FFFFFF" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      StrokeLineJoin="Round" Visibility="Collapsed" />
+              </Grid>
+            </Button>
             <Border x:Name="MoreButton" Width="24" Height="22" CornerRadius="4" Background="Transparent"
-                    Cursor="Hand" Tag="Interactive"
+                    Cursor="Hand" Tag="Interactive" Margin="3,0,0,0"
                     MouseEnter="TitleButton_MouseEnter" MouseLeave="TitleButton_MouseLeave"
                     MouseLeftButtonDown="MoreButton_MouseLeftButtonDown">
               <TextBlock Text="⋯" Foreground="#D0FFFFFF" FontSize="15" FontWeight="Bold"

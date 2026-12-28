@@ -426,8 +426,9 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         var todo = IsTodoView;
         // 列表视图才显示标题栏的排序按钮；标题右侧留白跟着加宽，避免长标题压到按钮下
         SortButtons.Visibility = list ? Visibility.Visible : Visibility.Collapsed;
-        TitleText.Margin = new Thickness(34, 0, todo ? 104 : list ? 92 : 68, 0);
+        TitleText.Margin = new Thickness(34, 0, todo ? 134 : list ? 122 : 98, 0);
         UpdateSortButtons();
+        UpdateViewButton();
 
         UpdateTodoChrome();
 
@@ -803,6 +804,33 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     private void TitleButton_MouseEnter(object sender, MouseEventArgs e) => ((Border)sender).Background = HoverBrush;
 
     private void TitleButton_MouseLeave(object sender, MouseEventArgs e) => ((Border)sender).Background = Brushes.Transparent;
+
+    /// 视图循环按钮（"⋯"左侧）：点一下按 图标 → 列表 → 待办 的顺序切到下一视图，与右键菜单"视图"子菜单共用 SetViewMode。
+    private void ViewButton_Click(object sender, RoutedEventArgs e)
+    {
+        SetViewMode(_cfg.ViewMode switch
+        {
+            ViewMode.Icon => ViewMode.List,
+            ViewMode.List => ViewMode.Todo,
+            _ => ViewMode.Icon,
+        });
+    }
+
+    /// 循环按钮的图标显示"点一下会去到的视图"（图标视图 → 列表行、列表视图 → 勾选、待办视图 → 格子），
+    /// 提示文字同步说明目标视图；ApplyViewMode 每次都会走到这里，菜单里换视图后按钮状态也保持一致。
+    private void UpdateViewButton()
+    {
+        var (glyph, tip) = _cfg.ViewMode switch
+        {
+            ViewMode.Icon => ((UIElement)ViewListGlyph, "切换到列表视图"),
+            ViewMode.List => ((UIElement)ViewTodoGlyph, "切换到待办视图"),
+            _ => ((UIElement)ViewIconGlyph, "切换到图标视图"),
+        };
+        ViewIconGlyph.Visibility = glyph == ViewIconGlyph ? Visibility.Visible : Visibility.Collapsed;
+        ViewListGlyph.Visibility = glyph == ViewListGlyph ? Visibility.Visible : Visibility.Collapsed;
+        ViewTodoGlyph.Visibility = glyph == ViewTodoGlyph ? Visibility.Visible : Visibility.Collapsed;
+        ViewButton.ToolTip = tip;
+    }
 
     /// Screen coordinates of the panel's center; dialogs are centered on the monitor that contains it.
     private Native.POINT PanelCenter()
