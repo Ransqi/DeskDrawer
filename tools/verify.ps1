@@ -10,7 +10,7 @@
 # 每段操作结束后把光标放回原处。
 param(
     [string]$Exe = (Join-Path $PSScriptRoot '..\bin\Debug\net10.0-windows\DeskDrawer.exe'),
-    [string]$Tests = 'zorder,hit,watch,launch,launchfile,delete,collapse,missing,rename,labelrename,menu,move,resize,snap,multiselect,deskclear,dragout,dragsettings,ctxmenu,arrange,listview,theme,settings,manage,autostart',
+    [string]$Tests = 'zorder,hit,watch,launch,launchfile,delete,collapse,missing,rename,labelrename,menu,move,resize,snap,multiselect,deskclear,dragout,dragsettings,ctxmenu,arrange,listview,todo,theme,settings,manage,autostart',
     [switch]$KeepRunning
 )
 
@@ -137,7 +137,7 @@ public static class W {
     [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUTK[] inputs, int size);
 
     public const uint MouseMove = 0x0001, MouseLeftDown = 0x0002, MouseLeftUp = 0x0004, MouseRightDown = 0x0008, MouseRightUp = 0x0010;
-    public const ushort VkF2 = 0x71, VkEnter = 0x0D, VkEscape = 0x1B, VkDelete = 0x2E, VkA = 0x41, VkControl = 0x11;
+    public const ushort VkF2 = 0x71, VkEnter = 0x0D, VkEscape = 0x1B, VkDelete = 0x2E, VkA = 0x41, VkControl = 0x11, VkZ = 0x5A;
 
     // 只按下 / 只抬起一个键（用来按住 Ctrl 之类的修饰键）
     public static uint SendKeyDown(ushort vk) {
@@ -184,6 +184,13 @@ public static class W {
     public static IntPtr Above(IntPtr h) { return GetWindow(h, 3); }
     public static bool IsTransparent(IntPtr h) { return (GetWindowLong(h, -20) & 0x20) != 0; }
     public static bool IsToolWindow(IntPtr h) { return (GetWindowLong(h, -20) & 0x80) != 0; }
+    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
+    // DWM 已隐藏（cloaked）的窗口：挂起的 UWP 应用框架窗口、文本输入宿主的整屏核心窗口等，
+    // IsWindowVisible 仍为真，但用户看不见、也不挡鼠标
+    public static bool IsCloaked(IntPtr h) { int c; return DwmGetWindowAttribute(h, 14, out c, 4) == 0 && c != 0; }
+    // 分层窗口（WS_EX_LAYERED）：NVIDIA GeForce Overlay 之类的覆盖层，可能整片透明、点不到；
+    // 是否真挡住交给采样点的命中检查去判，不按矩形算障碍物
+    public static bool IsLayered(IntPtr h) { return (GetWindowLong(h, -20) & 0x80000) != 0; }
 
     // 把光标绝对定位到虚拟屏幕坐标 (x,y)，可同时附带按键动作。
     // 多显示器时虚拟屏幕可能从负坐标开始，必须带 VIRTUALDESK 标志，否则会被映射到主显示器上
@@ -439,11 +446,18 @@ function Move-PanelToFreeSpot([IntPtr]$panel, [int]$ProbeDipX = 150, [int]$Probe
     $vw = [W]::GetSystemMetrics(78); $vh = [W]::GetSystemMetrics(79)
     $r = Rect-Of $panel; $s = Scale-Of $panel
     if ($s -le 0) { $script:Skipped = $true; return $false }
-    # 障碍物 = 除桌面宿主和面板自身之外的所有可见顶层窗口（含我们自己的其它面板）
+    # 障碍物 = 除桌面宿主和面板自身之外的所有可见顶层窗口（含我们自己的其它面板）。
+    # DWM 已隐藏的窗口（挂起的 UWP 应用框架窗口、文本输入宿主的整屏核心窗口）用户看不见也挡不住鼠标；
+    # DeskDrawer 以外进程的分层窗口（NVIDIA GeForce Overlay 之类的覆盖层）可能整片透明。这两类都不按矩形算——
+    # 否则这些整屏大小的矩形会让任何位置都判为被占；真挡住了会有下面的采样点命中检查兜底。
+    # DeskDrawer 面板（本进程的、或别的实例的）即使是分层 / 穿透状态也照旧算：按住 Ctrl 时它不穿透，两个面板不能叠在一起
     $obstacles = @()
     foreach ($h in [W]::AllWindows()) {
         if ($h -eq $panel) { continue }
         if ([W]::ClassOf($h) -in @('Progman', 'WorkerW')) { continue }
+        if ([W]::IsCloaked($h)) { continue }
+        $owner = [W]::PidOf($h)
+        if ($owner -ne [uint32]$script:Proc.Id -and [W]::IsLayered($h) -and (Get-Process -Id $owner -ErrorAction SilentlyContinue).ProcessName -ne 'DeskDrawer') { continue }
         $obstacles += (Rect-Of $h)
     }
     $wd = [int]($r.Width / $s); $ht = [int]($r.Height / $s)
@@ -680,8 +694,9 @@ function Test-Hit {
     Check (-not [W]::IsTransparent($a)) '遮挡模式的面板不透明（拦截鼠标）'
 
     # 会短暂移动鼠标：空白点（右下角）、第一个图标的中心、标题栏。
-    # 窗口四周有 10px（DIP）阴影边距，原来的点整体向内挪 10
-    $blank = Pt ($rb.Right - [int](20 * $s)) ($rb.Bottom - [int](20 * $s))
+    # 窗口四周有 10px（DIP）阴影边距。空白点取距窗口边缘 40 DIP：20 DIP 处在光标首次进入面板时落在可交互区域
+    # （悬浮滚动条的命中区），面板不穿透，会让这个测试被当成"被遮挡"而跳过；40 DIP 处实测稳定穿透
+    $blank = Pt ($rb.Right - [int](40 * $s)) ($rb.Bottom - [int](40 * $s))
     $icon = Pt ($rb.Left + [int](55 * $s)) ($rb.Top + [int](82 * $s))
     $title = Pt ($rb.Left + [int](70 * $s)) ($rb.Top + [int](26 * $s))
     Invoke-WithMouse {
@@ -1294,11 +1309,12 @@ function Test-Snap {
 
         # 3) 缩放首尾相接：外部把 A 缩窄，拖靠近 B 的那条竖边，按住时与抬起后都吸附
         #    B 在右时缩窄右边并拖 E 手柄；B 在左时镜像：从左侧缩窄并拖 W 手柄
+        #    不能带 SWP_NOMOVE：从左侧缩窄时左边缘要跟着右移，否则只是宽度变窄、左边缘留在原地，后面的吸附永远够不着
         $minW = [int][Math]::Ceiling(103 * $s)   # PadWidth 27 + (48 + 28) DIP
         $narrow = [int][Math]::Min([Math]::Round(120 * $s), $ra.Width - $minW - [int](8 * $s))
         $minH = [int][Math]::Ceiling(162 * $s)   # PadHeight 64 + (48 + 50) DIP
         $narrowX = if ($side -eq 'right') { $ra.Left } else { $ra.Left + $narrow }
-        [void][W]::SetWindowPos($a, [IntPtr]::Zero, $narrowX, $ra.Top, $ra.Width - $narrow, $ra.Height, 0x0002 -bor 0x0004 -bor 0x0010)
+        [void][W]::SetWindowPos($a, [IntPtr]::Zero, $narrowX, $ra.Top, $ra.Width - $narrow, $ra.Height, 0x0004 -bor 0x0010)
         Start-Sleep -Milliseconds 700
         $rBefore = Rect-Of $a
         $sy = $rBefore.Top + [int]($rBefore.Height / 2)
@@ -1356,7 +1372,7 @@ function Test-Snap {
 
         # 5) 按住 Alt 临时关闭：重复缩放首尾相接，不吸附也不出现参考线窗口
         $narrowX = if ($side -eq 'right') { $ra.Left } else { $ra.Left + $narrow }
-        [void][W]::SetWindowPos($a, [IntPtr]::Zero, $narrowX, $ra.Top, $ra.Width - $narrow, $ra.Height, 0x0002 -bor 0x0004 -bor 0x0010)
+        [void][W]::SetWindowPos($a, [IntPtr]::Zero, $narrowX, $ra.Top, $ra.Width - $narrow, $ra.Height, 0x0004 -bor 0x0010)
         Start-Sleep -Milliseconds 700
         $rBefore = Rect-Of $a
         $sy = $rBefore.Top + [int]($rBefore.Height / 2)
@@ -1787,8 +1803,8 @@ function Test-CtxMenu {
     # 2) 四种右键对象各自的菜单项（差异显示）
     Check ((Verb-List $filesKey) -eq 'a000_a,a001_b,a002_c,d_toggle,e_settings') "文件右键：每个抽屉一项 + 显示/隐藏 + 设置（实际 $(Verb-List $filesKey)）"
     Check ((Verb-List $foldersKey) -eq 'a000_a,a001_b,a002_c,b_addthis,d_toggle,e_settings') "文件夹右键：每个抽屉一项 + 将此文件夹放到桌面 + 显示/隐藏 + 设置（实际 $(Verb-List $foldersKey)）"
-    Check ((Verb-List $folderBgKey) -eq 'b_addthis,c_newfolder,d_toggle,e_settings') "文件夹空白处：将此文件夹放到桌面 + 新建文件夹 + 显示/隐藏 + 设置（实际 $(Verb-List $folderBgKey)）"
-    Check ((Verb-List $desktopKey) -eq 'c_newfolder,d_toggle,e_settings') "桌面空白处：新建文件夹 + 显示/隐藏 + 设置（实际 $(Verb-List $desktopKey)）"
+    Check ((Verb-List $folderBgKey) -eq 'b_addthis,c_newfolder,c_newtodo,d_toggle,e_settings') "文件夹空白处：将此文件夹放到桌面 + 新建文件夹 + 新建待办 + 显示/隐藏 + 设置（实际 $(Verb-List $folderBgKey)）"
+    Check ((Verb-List $desktopKey) -eq 'c_newfolder,c_newtodo,d_toggle,e_settings') "桌面空白处：新建文件夹 + 新建待办 + 显示/隐藏 + 设置（实际 $(Verb-List $desktopKey)）"
 
     # 3) 命令行
     $cmd = Reg-Value ($filesKey + '\shell\a000_a\command') ''
@@ -1800,6 +1816,8 @@ function Test-CtxMenu {
     Check ((Reg-Value ($folderBgKey + '\shell\b_addthis\command') '') -like '*--add-folder "%V"*') '文件夹空白处：将此文件夹放到桌面用 %V'
     Check ((Reg-Value ($folderBgKey + '\shell\c_newfolder\command') '') -like '*--new-folder*') '文件夹空白处：新建文件夹…'
     Check ((Reg-Value ($desktopKey + '\shell\c_newfolder\command') '') -like '*--new-folder*') '桌面空白处：新建文件夹…'
+    Check ((Reg-Value ($folderBgKey + '\shell\c_newtodo\command') '') -like '*--new-todo*') '文件夹空白处：新建待办…'
+    Check ((Reg-Value ($desktopKey + '\shell\c_newtodo\command') '') -like '*--new-todo*') '桌面空白处：新建待办…'
     Check ((Reg-Value ($desktopKey + '\shell\d_toggle\command') '') -like '*--toggle-panels*') '桌面空白处：显示 / 隐藏全部面板'
     Check ((Reg-Value ($desktopKey + '\shell\e_settings\command') '') -like '*--settings*') '桌面空白处：桌面抽屉设置'
 
@@ -1851,6 +1869,13 @@ function Test-CtxMenu {
     Start-SideInstance @('--new-folder')
     $dlg = Wait-Window '新建文件夹' 5000
     Check ($dlg -ne [IntPtr]::Zero) '--new-folder 弹出新建文件夹对话框'
+    if ($dlg -ne [IntPtr]::Zero) { [void][W]::PostMessage($dlg, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
+    Start-Sleep -Milliseconds 700
+
+    # 8b) --new-todo：弹出新建待办对话框（同样 PostMessage 关闭）
+    Start-SideInstance @('--new-todo')
+    $dlg = Wait-Window '新建待办' 5000
+    Check ($dlg -ne [IntPtr]::Zero) '--new-todo 弹出新建待办对话框'
     if ($dlg -ne [IntPtr]::Zero) { [void][W]::PostMessage($dlg, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
     Start-Sleep -Milliseconds 700
 
@@ -2247,6 +2272,352 @@ function Test-ListView {
     Save-Shot $p 'listview-back-to-icon'
 }
 
+# ---------------------------------------------------------------- 测试：待办视图
+# 预置 待办.md + 一个待办面板：第一段纯 UIA 核对渲染、勾选写回、外部修改同步、重启保持与视图渲染切换；
+# 桌面有空闲位置时第二段用真实鼠标键盘覆盖新增、原地编辑、删除撤销、拖动排序、菜单切视图、清除已完成；
+# 第三段覆盖 --new-todo 入口（纯 UIA）。测试面板保留，不做清理。
+function Test-Todo {
+    $dir = Join-Path $DataRoot 'Todo'
+    if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $md = Join-Path $dir '待办.md'
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    function Write-Todo([string]$text) { [IO.File]::WriteAllText($md, $text, $utf8) }
+    function Read-Todo { return [IO.File]::ReadAllText($md, $utf8) }
+    function Md-Lines { return @((Read-Todo) -split "`r`n" | Where-Object { $_ }) }
+    function Todo-Rows([IntPtr]$panel) {
+        $rows = @(Find-Elements $panel ([System.Windows.Automation.ControlType]::ListItem))
+        return @($rows | Sort-Object { $_.Current.BoundingRectangle.Top })
+    }
+    function Row-Names([IntPtr]$panel) {
+        return @(Todo-Rows $panel | ForEach-Object { $_.Current.Name })
+    }
+    function Todo-Folder { return @((Read-Config).folders | Where-Object { $_.id -eq 'todo' })[0] }
+    function Progress-Text([IntPtr]$panel) {
+        $t = Find-ById $panel ([System.Windows.Automation.ControlType]::Text) 'TodoProgress'
+        if ($t) { return $t.Current.Name }
+        return ''
+    }
+    function Check-Box-Of($row) {
+        $cond1 = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::CheckBox)
+        $cond2 = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'TodoCheck')
+        $cond = New-Object System.Windows.Automation.AndCondition($cond1, $cond2)
+        return $row.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+    }
+    function Click-Row([IntPtr]$panel, $element) {
+        $rc = $element.Current.BoundingRectangle
+        $x = [int]($rc.Left + $rc.Width * 0.5); $y = [int]($rc.Top + $rc.Height / 2)
+        Invoke-WithMouse {
+            if (-not (Aim $panel $x $y)) { return }
+            Click-At $x $y
+        }
+    }
+    function Set-TodoViewMode([string]$mode) {
+        # 应用已停止时直接改配置文件里的 viewMode，用来验证指定视图启动后的渲染
+        $cfg = Read-Config
+        $f = @($cfg.folders | Where-Object { $_.id -eq 'todo' })[0]
+        $f | Add-Member -NotePropertyName viewMode -NotePropertyValue $mode -Force
+        $cfg | ConvertTo-Json -Depth 8 | Set-Content -Path (Join-Path $DataRoot 'config.json') -Encoding UTF8
+    }
+
+    # ===== 第一段：配置预置 + 纯 UIA 读（不注入鼠标，任何机器都能跑） =====
+
+    # 1) 预写 待办.md：两未完成、一已完成；给 交报告 预建工作空间文件夹（带标记文件），改名时验证是搬移不是重建
+    Write-Todo "- [ ] 买牛奶`r`n- [x] 交报告`r`n- [ ] 写周报`r`n"
+    New-Item -ItemType Directory -Force -Path (Join-Path $dir '交报告') | Out-Null
+    Set-Content -Path (Join-Path $dir '交报告\标记.txt') -Value 'ws' -Encoding Ascii
+
+    # 2) 停应用，往配置里追加一个待办面板，再启动
+    Stop-App
+    $cfg = Read-Config
+    # 面板高 360：5 行（每行 34）连同标题栏和底部输入框都放得下，列表不用滚动——拖动排序一步要求首末两行同时可见
+    $cfg.folders += [ordered]@{ id = 'todo'; name = '待办测试'; directory = $dir; x = 60; y = 420; width = 420; height = 360; isCollapsed = $false; mode = 'Normal'; viewMode = 'Todo'; iconSize = 48; opacity = 0.85 }
+    $cfg | ConvertTo-Json -Depth 8 | Set-Content -Path (Join-Path $DataRoot 'config.json') -Encoding UTF8
+    $script:Proc = Start-App
+    $p = Wait-Window '待办测试' 8000
+    Check ($p -ne [IntPtr]::Zero) '配置预置的待办面板启动后出现'
+    if ($p -eq [IntPtr]::Zero) { return }
+    Start-Sleep -Milliseconds 1500
+    Save-Shot $p 'todo'
+
+    # 3) 渲染：三行、行文字、标题栏进度、不显示 待办.md、有新增输入框
+    $names = @(Row-Names $p)
+    Check ($names.Count -eq 3) "待办面板显示 3 行（实际 $($names.Count) 行）"
+    Check ($names[0] -eq '买牛奶' -and $names[1] -eq '交报告' -and $names[2] -eq '写周报') "行文字依次是 买牛奶 / 交报告 / 写周报（$($names -join ',')）"
+    Check ((Progress-Text $p) -eq '1/3') "标题栏进度是 1/3（实际 $(Progress-Text $p)）"
+    # 显示名跟随资源管理器的「隐藏已知类型扩展名」设置（可能是「待办」或「待办.md」），一律按前缀「待办」匹配文件条目
+    Check ($null -eq (Find-ByPrefix $p ([System.Windows.Automation.ControlType]::ListItem) '待办')) '待办视图不显示 待办.md 文件条目'
+    Check ($null -ne (Find-ById $p ([System.Windows.Automation.ControlType]::Edit) 'TodoInput')) '底部有新增待办输入框（TodoInput）'
+    # 工作空间：加载已有 待办.md 不批量建文件夹；每行都有一个「打开工作空间」按钮
+    Check (-not (Test-Path (Join-Path $dir '买牛奶'))) '启动加载已有 待办.md 不批量创建工作空间文件夹（买牛奶）'
+    $wsButtons = @(Find-Elements $p ([System.Windows.Automation.ControlType]::Button) | Where-Object { $_.Current.Name -eq '打开工作空间' })
+    Check ($wsButtons.Count -eq 3) "每行都有工作空间按钮（实际 $($wsButtons.Count) 个）"
+
+    # 4) 勾选写回：点第 1 行的复选框，待办.md 与进度都要跟着变
+    $rows = @(Todo-Rows $p)
+    $box = $null
+    if ($rows.Count -ge 1) { $box = Check-Box-Of $rows[0] }
+    if ($box) {
+        $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+        Start-Sleep -Milliseconds 1500
+        $lines = @(Md-Lines)
+        Check ($lines[0] -eq '- [x] 买牛奶') "勾选第 1 行后待办.md 首行变为 - [x] 买牛奶（$($lines[0])）"
+        Check ((Progress-Text $p) -eq '2/3') "勾选后进度是 2/3（实际 $(Progress-Text $p)）"
+        $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+        Start-Sleep -Milliseconds 1500
+        Check ((@(Md-Lines))[0] -eq '- [ ] 买牛奶') '再点一次后首行回到 - [ ] 买牛奶'
+    } else {
+        Check $false '第 1 行里有复选框（TodoCheck）'
+    }
+
+    # 5) 外部修改同步：直接改 待办.md，面板要跟着多出一行
+    Write-Todo "- [ ] 买牛奶`r`n- [x] 交报告`r`n- [ ] 写周报`r`n- [ ] 外部添加`r`n"
+    Start-Sleep -Milliseconds 2500
+    $names = @(Row-Names $p)
+    Check ($names.Count -eq 4 -and $names[3] -eq '外部添加') "外部修改 待办.md 后面板同步出第 4 行（$($names -join ',')）"
+
+    # 6) 重启保持
+    Start-Sleep -Milliseconds 1500
+    Stop-App
+    $script:Proc = Start-App
+    $p = Wait-Window '待办测试' 8000
+    Check ($p -ne [IntPtr]::Zero) '重启后待办面板仍在'
+    if ($p -eq [IntPtr]::Zero) { return }
+    Start-Sleep -Milliseconds 1500
+    Check ((Todo-Folder).viewMode -eq 'Todo') '重启后 viewMode 仍是 Todo'
+    $names = @(Row-Names $p)
+    Check ($names.Count -eq 4 -and $names[0] -eq '买牛奶' -and $names[3] -eq '外部添加') "重启后仍是 4 行且顺序不变（$($names -join ',')）"
+
+    # 7) 配置改成图标视图重启：待办.md 变成普通文件条目；再改回待办视图重启：行恢复
+    Stop-App
+    Set-TodoViewMode 'Icon'
+    $script:Proc = Start-App
+    Start-Sleep -Milliseconds 2000
+    $p = Wait-Window '待办测试' 8000
+    Check ($p -ne [IntPtr]::Zero) '改成图标视图重启后面板仍在'
+    if ($p -eq [IntPtr]::Zero) { return }
+    $mdItem = $null
+    for ($i = 0; $i -lt 10 -and $null -eq $mdItem; $i++) {
+        $mdItem = Find-ByPrefix $p ([System.Windows.Automation.ControlType]::ListItem) '待办'
+        if ($null -eq $mdItem) { Start-Sleep -Milliseconds 500 }
+    }
+    Check ($null -ne $mdItem) '图标视图下 待办.md 以文件条目显示'
+    Stop-App
+    Set-TodoViewMode 'Todo'
+    $script:Proc = Start-App
+    Start-Sleep -Milliseconds 2000
+    $p = Wait-Window '待办测试' 8000
+    Check ($p -ne [IntPtr]::Zero) '改回待办视图重启后面板仍在'
+    if ($p -eq [IntPtr]::Zero) { return }
+    $names = @(Row-Names $p)
+    Check ($names.Count -eq 4 -and $null -eq (Find-ByPrefix $p ([System.Windows.Automation.ControlType]::ListItem) '待办')) "改回待办视图后 4 行恢复、待办.md 条目消失（$($names -join ',')）"
+
+    # ===== 第二段：真实鼠标键盘（桌面有空闲位置才做，绝不盲点） =====
+    $script:Skipped = $false
+    $free = Move-PanelToFreeSpot $p
+    if ($free -and -not $script:Skipped) {
+        # 8) 新增：点底部输入框，输入文字回车
+        $todoInput = Find-ById $p ([System.Windows.Automation.ControlType]::Edit) 'TodoInput'
+        if ($todoInput) {
+            $rc = $todoInput.Current.BoundingRectangle
+            $x = [int]($rc.Left + $rc.Width / 2); $y = [int]($rc.Top + $rc.Height / 2)
+            Invoke-WithMouse {
+                if (-not (Aim $p $x $y)) { return }
+                Click-At $x $y
+            }
+            if (-not $script:Skipped -and [W]::GetForegroundWindow() -eq $p) {
+                [void][W]::SendText('打电话')
+                Start-Sleep -Milliseconds 200
+                [void][W]::SendKey([W]::VkEnter)
+                Start-Sleep -Milliseconds 1500
+                $names = @(Row-Names $p)
+                Check ($names.Count -ge 1 -and $names[-1] -eq '打电话') "输入框新增：面板末行是 打电话（$($names -join ',')）"
+                $lines = @(Md-Lines)
+                Check ($lines[-1] -eq '- [ ] 打电话') "待办.md 末行是 - [ ] 打电话（$($lines[-1])）"
+                Check (Test-Path (Join-Path $dir '打电话')) '新增待办自动创建同名工作空间文件夹（打电话）'
+                Save-Shot $p 'todo-added'
+            }
+        } else {
+            Check $false '面板里有新增待办输入框（TodoInput）'
+        }
+
+        # 9) 原地编辑：点两次选中行出现输入框，全选输入新文字回车（完成状态保留）
+        $el = Find-ByPrefix $p ([System.Windows.Automation.ControlType]::ListItem) '交报告'
+        if ($el) {
+            Click-Row $p $el
+            if (-not $script:Skipped) {
+                Start-Sleep -Milliseconds 550
+                Click-Row $p $el
+                if (-not $script:Skipped) {
+                    Start-Sleep -Milliseconds 600
+                    $edits = @(Find-Elements $p ([System.Windows.Automation.ControlType]::Edit) | Where-Object { -not $_.Current.IsOffscreen -and $_.Current.AutomationId -eq 'TodoEditor' })
+                    Check ($edits.Count -ge 1) '再点一次已选中行出现行内编辑框（TodoEditor）'
+                    if ($edits.Count -ge 1 -and (Send-ChordTo $p ([W]::VkA))) {
+                        [void][W]::SendText('交周报')
+                        Start-Sleep -Milliseconds 200
+                        [void][W]::SendKey([W]::VkEnter)
+                        Start-Sleep -Milliseconds 1500
+                        Check ((Read-Todo) -match '- \[x\] 交周报') '提交后待办.md 是 - [x] 交周报（完成状态保留）'
+                        Check ($null -ne (Find-ByPrefix $p ([System.Windows.Automation.ControlType]::ListItem) '交周报')) '编辑后面板里有名为 交周报 的行'
+                        Check ((Test-Path (Join-Path $dir '交周报')) -and -not (Test-Path (Join-Path $dir '交报告'))) '改名同步搬工作空间文件夹：交报告 → 交周报'
+                        Check ((Get-Content (Join-Path $dir '交周报\标记.txt') -ErrorAction SilentlyContinue) -eq 'ws') '搬过去的文件夹保留原内容（标记.txt）'
+                    }
+                }
+            }
+        }
+
+        # 10) 删除与撤销：Delete 删掉「外部添加」，Ctrl+Z 撤回来
+        $el = Find-ByPrefix $p ([System.Windows.Automation.ControlType]::ListItem) '外部添加'
+        if ($el) {
+            Click-Row $p $el
+            if (-not $script:Skipped) {
+                Start-Sleep -Milliseconds 400
+                if (Send-KeyTo $p ([W]::VkDelete)) {
+                    Start-Sleep -Milliseconds 1500
+                    Check (-not ((Read-Todo) -match '外部添加')) 'Delete 删除选中行：待办.md 里没有 外部添加 了'
+                    if (Send-ChordTo $p ([W]::VkZ)) {
+                        Start-Sleep -Milliseconds 1500
+                        Check ((Read-Todo) -match '外部添加') 'Ctrl+Z 撤销后 外部添加 恢复'
+                        Check (Test-Path (Join-Path $dir '外部添加')) '撤销后补建工作空间文件夹（外部添加，原本没有文件夹）'
+                    }
+                }
+            }
+        }
+
+        # 11) 拖动排序：把第 1 行拖到最后一行的下半部分。
+        # 首末两行都必须在面板内可见：列表一旦滚动，被滚出视口的行 UIA 仍会给出矩形（落在标题栏上），按在那里点到的是标题栏
+        $rows = @(Todo-Rows $p)
+        $pr = Rect-Of $p
+        $rf0 = if ($rows.Count -ge 1) { $rows[0].Current.BoundingRectangle } else { $null }
+        $rl0 = if ($rows.Count -ge 1) { $rows[-1].Current.BoundingRectangle } else { $null }
+        $rowsVisible = $rows.Count -ge 2 -and $rf0.Top -ge $pr.Top -and $rl0.Bottom -le $pr.Bottom
+        Check $rowsVisible "拖动排序前首行、末行都在面板内可见（首行 top=$($rf0.Top)，末行 bottom=$($rl0.Bottom)，面板 $($pr.Top)~$($pr.Bottom)）"
+        if ($rowsVisible) {
+            $beforeLines = @(Md-Lines)
+            $rf = $rows[0].Current.BoundingRectangle; $rt = $rows[-1].Current.BoundingRectangle
+            $sx = [int]($rf.Left + $rf.Width / 2); $sy = [int]($rf.Top + $rf.Height / 2)
+            $ex = [int]($rt.Left + $rt.Width / 2); $ey = [int]($rt.Top + $rt.Height * 0.75)
+            Invoke-WithMouse {
+                if (-not (Aim $p $sx $sy)) { return }
+                [void][W]::SendMouse($ex, $ey, 0); Start-Sleep -Milliseconds 250
+                $now = New-Object W+POINT; [void][W]::GetCursorPos([ref]$now)
+                if ([Math]::Abs($now.X - $ex) -gt 3 -or [Math]::Abs($now.Y - $ey) -gt 3) { $script:Skipped = $true; Info 'SKIP  光标没有落到目标位置'; return }
+                [void][W]::SendMouse($sx, $sy, [W]::MouseLeftDown); Start-Sleep -Milliseconds 150
+                for ($i = 1; $i -le 10; $i++) {
+                    [void][W]::SendMouse(($sx + [int](($ex - $sx) * $i / 10)), ($sy + [int](($ey - $sy) * $i / 10)), 0)
+                    Start-Sleep -Milliseconds 60
+                }
+                Start-Sleep -Milliseconds 400
+                [void][W]::SendMouse($ex, $ey, [W]::MouseLeftUp)
+            }
+            if (-not $script:Skipped) {
+                Start-Sleep -Milliseconds 1500
+                $lines = @(Md-Lines)
+                Check ($lines[0] -eq $beforeLines[1] -and $lines[-1] -eq $beforeLines[0]) "拖动排序：第 1 行换到末尾、原来的第 2 行到最前（$($lines -join ' | ')）"
+            }
+        }
+
+        # 12) 菜单切视图：视图 ▸ 图标 → 视图 ▸ 待办；13) 清除已完成
+        if (-not $script:Skipped) {
+            $menu = Open-TitleMenu $p
+            if (-not $script:Skipped -and $menu -ne [IntPtr]::Zero) {
+                Check (Invoke-SubMenuItem $menu '视图' '图标') '菜单：视图 → 图标'
+                # 配置落盘是 500ms 防抖，本机还有别的实例在跑时会互抢桌面层级饿死防抖（见第三段）：轮询 UI 与落盘，最多 15 秒
+                $iconOk = $false
+                for ($i = 0; $i -lt 50 -and -not $iconOk; $i++) {
+                    Start-Sleep -Milliseconds 300
+                    $iconOk = ((Todo-Folder).viewMode -eq 'Icon') -and ($null -ne (Find-ByPrefix $p ([System.Windows.Automation.ControlType]::ListItem) '待办'))
+                }
+                Check $iconOk '切到图标视图：viewMode=Icon 且出现 待办.md 条目'
+                $menu = Open-TitleMenu $p
+                if (-not $script:Skipped -and $menu -ne [IntPtr]::Zero) {
+                    Check (Invoke-SubMenuItem $menu '视图' '待办') '菜单：视图 → 待办'
+                    # 此时清单有 5 行：预置 3 行 + 外部同步的「外部添加」+ 新增的「打电话」
+                    $todoOk = $false
+                    for ($i = 0; $i -lt 50 -and -not $todoOk; $i++) {
+                        Start-Sleep -Milliseconds 300
+                        $todoOk = ((Todo-Folder).viewMode -eq 'Todo') -and (@(Row-Names $p).Count -eq 5)
+                    }
+                    Check $todoOk "切回待办视图：viewMode=Todo 且 5 行恢复（$(@(Row-Names $p) -join ',')）"
+                    $menu = Open-TitleMenu $p
+                    if (-not $script:Skipped -and $menu -ne [IntPtr]::Zero) {
+                        Check (Invoke-MenuItem $menu '清除已完成') '菜单：清除已完成'
+                        Start-Sleep -Milliseconds 1500
+                        Check (-not ((Read-Todo) -match '- \[x\]')) '清除已完成：待办.md 里没有 - [x] 了'
+                        Check ($null -eq (Find-ByPrefix $p ([System.Windows.Automation.ControlType]::ListItem) '交周报')) '清除已完成：面板里没有 交周报 行'
+                        Check (-not (Test-Path (Join-Path $dir '交周报'))) '清除已完成：交周报 的工作空间文件夹同步移入回收站'
+                        Check (Test-Path (Join-Path $dir '打电话')) '清除已完成：未完成项的工作空间保留（打电话）'
+                    }
+                }
+            }
+        }
+
+        # 14) 工作空间按钮：删掉文件夹后 UIA Invoke 行里的「打开工作空间」——文件夹补建 + 资源管理器窗口打开（用完关掉）
+        $row = Find-ByPrefix $p ([System.Windows.Automation.ControlType]::ListItem) '打电话'
+        if ($row) {
+            $btnCond1 = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+            $btnCond2 = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, '打开工作空间')
+            $wsBtn = $row.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.AndCondition($btnCond1, $btnCond2)))
+            Check ($null -ne $wsBtn) '打电话 行里有工作空间按钮（打开工作空间）'
+            if ($null -ne $wsBtn -and -not $script:Skipped) {
+                Remove-Item (Join-Path $dir '打电话') -Recurse -Force
+                $wsBtn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                $explorer = $null
+                $deadline = (Get-Date).AddSeconds(6)
+                do {
+                    Start-Sleep -Milliseconds 300
+                    $explorer = @([W]::AllWindows()) | Where-Object { ([W]::ClassOf($_) -eq 'CabinetWClass') -and ([W]::TitleOf($_) -eq '打电话') } | Select-Object -First 1
+                } while (-not $explorer -and (Get-Date) -lt $deadline)
+                Check ($null -ne $explorer) '点工作空间按钮弹出同名文件夹的资源管理器窗口'
+                Check (Test-Path (Join-Path $dir '打电话')) '点工作空间按钮时缺失的文件夹被补建（打电话）'
+                if ($explorer) {
+                    [void][W]::PostMessage($explorer, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+                }
+            }
+        }
+    } else {
+        Info 'SKIP  桌面没有空闲位置（面板被遮挡），跳过待办视图的真实鼠标键盘交互'
+    }
+
+    # ===== 第三段：--new-todo 入口（纯 UIA，不注入鼠标） =====
+    $before = Top-Windows
+    Start-Process -FilePath $Exe -ArgumentList "--data-dir `"$DataRoot`" --new-todo" | Out-Null
+    $dlg = Wait-Window '新建待办' 5000
+    Check ($dlg -ne [IntPtr]::Zero) '--new-todo 弹出新建待办对话框'
+    if ($dlg -eq [IntPtr]::Zero) { return }
+    Start-Sleep -Milliseconds 600
+    $value = [System.Windows.Automation.ValuePattern]::Pattern
+    $edits = @(Find-Elements $dlg ([System.Windows.Automation.ControlType]::Edit))
+    Check ($edits.Count -eq 2) "新建待办对话框里有名称、存储目录两个输入框（实际 $($edits.Count) 个）"
+    $okBtn = $null
+    if ($edits.Count -ge 2) {
+        $edits[0].GetCurrentPattern($value).SetValue('入口待办')
+        Start-Sleep -Milliseconds 400
+        $dirText = $edits[1].GetCurrentPattern($value).Current.Value
+        Check ($dirText -eq (Join-Path $DataRoot '入口待办')) "输入名称后存储目录自动跟随（$dirText）"
+        $okBtn = Find-ByPrefix $dlg ([System.Windows.Automation.ControlType]::Button) '确定'
+    }
+    if ($edits.Count -lt 2 -or -not $okBtn) {
+        # 任何一步找不到元素就关掉对话框收场
+        [void][W]::PostMessage($dlg, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+        return
+    }
+    $okBtn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Start-Sleep -Milliseconds 1500
+    $panel = Window-ByTitle '入口待办'
+    Check ($panel -ne [IntPtr]::Zero) '确定后出现标题为 入口待办 的新面板'
+    Check (Test-Path (Join-Path $DataRoot '入口待办')) '对应的存储目录已创建'
+    # 配置落盘是 500ms 防抖；本机还有别的 DeskDrawer 实例在跑时，两个实例会互抢桌面层级、不断重置防抖，所以最多等 15 秒
+    $newFolder = $null
+    for ($i = 0; $i -lt 50 -and $null -eq $newFolder; $i++) {
+        Start-Sleep -Milliseconds 300
+        $newFolder = @((Read-Config).folders | Where-Object { $_.name -eq '入口待办' })[0]
+    }
+    Check ($null -ne $newFolder -and $newFolder.viewMode -eq 'Todo') '配置里新面板的 viewMode 是 Todo'
+    Check (-not (Test-Path (Join-Path $DataRoot '入口待办\待办.md'))) '还没有条目时不会创建 待办.md'
+    if ($panel -ne [IntPtr]::Zero) { Save-Shot $panel 'todo-new' }
+}
+
 # ---------------------------------------------------------------- 测试：单实例与设置窗口
 function Test-Settings {
     Start-Process -FilePath $Exe -ArgumentList "--data-dir `"$DataRoot`"" | Out-Null
@@ -2258,8 +2629,8 @@ function Test-Settings {
     [void][W]::PostMessage($w, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 700
     Check ((Window-ByTitle '桌面抽屉 — 设置') -eq [IntPtr]::Zero) '设置窗口可以关闭'
-    # 同一数据目录只允许一个实例：应用进程总数 = 外来实例数 + 测试实例这 1 个
-    Check (@(Get-AppProcesses).Count -eq ($script:ForeignIds.Count + 1)) "始终只有一个应用进程（外来 $($script:ForeignIds.Count) + 测试 1，实际 $(@(Get-AppProcesses).Count)）"
+    # 新实例启动会自动关闭旧实例：启动前不管有几个外来实例，现在都只剩测试实例这 1 个
+    Check (@(Get-AppProcesses).Count -eq 1) "始终只有一个应用进程（新实例自动关闭旧实例，实际 $(@(Get-AppProcesses).Count) 个）"
 }
 
 # ---------------------------------------------------------------- 测试：开机自启
@@ -2548,6 +2919,7 @@ try {
             'ctxmenu' { Test-CtxMenu }
             'arrange' { Test-Arrange }
             'listview' { Test-ListView }
+            'todo' { Test-Todo }
             'settings' { Test-Settings }
             'theme' { Test-Theme }
             'manage' { Test-Manage }
