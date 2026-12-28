@@ -41,11 +41,9 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     private readonly FolderConfig _cfg;
     private readonly ObservableCollection<ItemEntry> _items = new();
     private readonly DispatcherTimer _ctTimer;
-    private readonly DispatcherTimer _scrollbarHideTimer;
-    private ScrollViewer? _hookedViewer;
-    private ScrollBar? _vScrollbar;
-    private bool _scrollbarShown;
-    private bool _scrollbarHovered;
+    // 图标 / 列表视图与待办列表各自的悬浮滚动条（滚动时亮出，停止约 1 秒后淡出，见 FloatingScrollbar）
+    private readonly FloatingScrollbar _itemScrollbar = new();
+    private readonly FloatingScrollbar _todoScrollbar = new();
     private IntPtr _hwnd;
     private HwndSource? _source;
     private FolderWatcher? _watcher;
@@ -109,10 +107,8 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         _ctTimer.Tick += (_, _) => ClickThroughTick();
         _bandAutoScroll = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(40) };
         _bandAutoScroll.Tick += (_, _) => BandAutoScrollTick();
-        // 悬浮滚动条：滚动时亮出，停止滚动约 1 秒后淡出
-        _scrollbarHideTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(900) };
-        _scrollbarHideTimer.Tick += (_, _) => { _scrollbarHideTimer.Stop(); FadeScrollbarOut(); };
         ItemList.Loaded += ItemList_Loaded;
+        TodoList.Loaded += TodoList_Loaded;
         ApplyConfig();
         StartWatcher();
     }
@@ -239,6 +235,9 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         _watcher = null;
         _ctTimer.Stop();
         _source?.RemoveHook(WndProc);
+        _itemScrollbar.Detach();
+        _todoScrollbar.Detach();
+        _todos?.SaveNow();
         DesktopLayer.Instance.Unregister(this);
         App.Host.Folders.Remove(this);
         base.OnClosed(e);
@@ -418,15 +417,46 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     }
 
     private bool? _listViewApplied;
+    private bool _todoViewApplied;
 
-    /// Switches the item list between the icon grid and the compact list templates (see FolderWindow.xaml).
+    /// Switches the item list between the icon grid, the compact list, and the to-do checklist (see FolderWindow.xaml).
     private void ApplyViewMode()
     {
         var list = IsListView;
+        var todo = IsTodoView;
         // 列表视图才显示标题栏的排序按钮；标题右侧留白跟着加宽，避免长标题压到按钮下
         SortButtons.Visibility = list ? Visibility.Visible : Visibility.Collapsed;
-        TitleText.Margin = new Thickness(34, 0, list ? 92 : 68, 0);
+        TitleText.Margin = new Thickness(34, 0, todo ? 104 : list ? 92 : 68, 0);
         UpdateSortButtons();
+
+        UpdateTodoChrome();
+
+        // 待办视图：内容区整体换成待办列表，文件视图的模板保持不动；回到文件视图时重读目录
+        if (_todoViewApplied != todo)
+        {
+            _todoViewApplied = todo;
+            TodoView.Visibility = todo ? Visibility.Visible : Visibility.Collapsed;
+            ItemList.Visibility = todo ? Visibility.Collapsed : Visibility.Visible;
+            if (todo)
+            {
+                EnterTodoView();
+            }
+            else
+            {
+                LeaveTodoView();
+                RefreshItems();
+                if (IsLoaded)
+                {
+                    // 以待办视图启动的面板：ItemList 一直是 Collapsed、模板没生成过，Loaded 不会再触发，这里补挂滚动条
+                    ItemList.UpdateLayout();
+                    _itemScrollbar.Attach(FindScrollViewer(ItemList));
+                }
+            }
+        }
+        if (todo)
+        {
+            return;
+        }
         if (_listViewApplied == list)
         {
             return;
@@ -828,6 +858,12 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         {
             return;
         }
+        // 待办视图不显示目录内容：改去刷新待办列表（目录监视、改目录、重建目录、DPI 变化等调用点都走这里）
+        if (IsTodoView)
+        {
+            ReloadTodos();
+            return;
+        }
         // 鼠标手势进行中不重建列表：容器整体换血会让别的条目容器滑到光标下，
         // 其 OnMouseEnter 会把选择改成那条（NavigateToItem），打断正在进行的拖出/框选。
         // 注意按下后 Selector 把捕获拿到的是 ListBoxItem，所以要判断 IsMouseCaptureWithin。
@@ -1104,6 +1140,15 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     private void UpdatePreview()
     {
+        // 待办视图：折叠预览显示勾选图标 + 进度（文字在 UpdateTodoChrome 里更新），不显示文件图标
+        if (IsTodoView)
+        {
+            PreviewGrid.Children.Clear();
+            FolderGlyph.Visibility = Visibility.Collapsed;
+            TodoPreview.Visibility = Visibility.Visible;
+            return;
+        }
+        TodoPreview.Visibility = Visibility.Collapsed;
         PreviewGrid.Children.Clear();
         var first = _items.Take(4).ToList();
         FolderGlyph.Visibility = first.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1945,8 +1990,12 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     {
         var menu = new ContextMenu();
         menu.Items.Add(Mi("在资源管理器中打开", () => ShellService.OpenFolder(_cfg.Directory)));
-        menu.Items.Add(Mi("新建子文件夹…", NewSubfolder));
-        menu.Items.Add(Mi("粘贴", Paste, "Ctrl+V"));
+        // 新建子文件夹、粘贴只对文件视图有意义
+        if (!IsTodoView)
+        {
+            menu.Items.Add(Mi("新建子文件夹…", NewSubfolder));
+            menu.Items.Add(Mi("粘贴", Paste, "Ctrl+V"));
+        }
         menu.Items.Add(new Separator());
         menu.Items.Add(Mi("重命名…", RenameFolder, "F2"));
         menu.Items.Add(Mi("更改目录…", EditFolder));
@@ -1960,6 +2009,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         var view = new MenuItem { Header = "视图" };
         view.Items.Add(CheckMi("图标", _cfg.ViewMode == ViewMode.Icon, () => SetViewMode(ViewMode.Icon)));
         view.Items.Add(CheckMi("列表", _cfg.ViewMode == ViewMode.List, () => SetViewMode(ViewMode.List)));
+        view.Items.Add(CheckMi("待办", _cfg.ViewMode == ViewMode.Todo, () => SetViewMode(ViewMode.Todo)));
         menu.Items.Add(view);
 
         // 列表视图的排序方式：名称/修改时间一键排；拖动过行之后进入自定义顺序
@@ -1976,7 +2026,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         menu.Items.Add(sort);
 
         // 图标大小和自动排列只作用于图标视图；列表视图的排序方式在“排序”子菜单里
-        var size = new MenuItem { Header = "图标大小", IsEnabled = !IsListView };
+        var size = new MenuItem { Header = "图标大小", IsEnabled = _cfg.ViewMode == ViewMode.Icon };
         var labels = new Dictionary<int, string> { { 32, "小" }, { 48, "中" }, { 96, "大" }, { 256, "特大" } };
         foreach (var pixels in IconSizes)
         {
@@ -1986,7 +2036,7 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
         // 自动排列：按名称顺序排满格子；关掉后图标保持拖放后的位置
         var autoArrange = CheckMi("自动排列图标", _cfg.AutoArrange, () => SetAutoArrange(!_cfg.AutoArrange));
-        autoArrange.IsEnabled = !IsListView;
+        autoArrange.IsEnabled = _cfg.ViewMode == ViewMode.Icon;
         menu.Items.Add(autoArrange);
 
         // 拖放方式：null = 跟随全局默认；本文件夹的设置优先于设置里的默认值
@@ -2018,7 +2068,10 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
         AddDropItem("拖出：移动", false, DropAction.Move);
         AddDropItem("拖出：复制", false, DropAction.Copy);
         AddDropItem("拖出：创建快捷方式", false, DropAction.Link);
-        menu.Items.Add(drop);
+        if (!IsTodoView)
+        {
+            menu.Items.Add(drop);
+        }
 
         var opacity = new MenuItem { Header = "背景透明度" };
         foreach (var percent in new[] { 100, 85, 70, 55, 40 })
@@ -2027,6 +2080,12 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
             opacity.Items.Add(CheckMi($"{percent}%", Math.Abs(_cfg.Opacity - value) < 0.005, () => SetOpacity(value)));
         }
         menu.Items.Add(opacity);
+        if (IsTodoView)
+        {
+            // 待办视图专属：清掉已完成项（Ctrl+Z 可撤销）；「隐藏已完成」随面板保存
+            menu.Items.Add(Mi("清除已完成", ClearDoneTodos));
+            menu.Items.Add(CheckMi("隐藏已完成", _cfg.HideDoneTodos, () => SetHideDoneTodos(!_cfg.HideDoneTodos)));
+        }
 
         menu.Items.Add(new Separator());
         menu.Items.Add(Mi(_cfg.IsCollapsed ? "展开" : "折叠", () => SetCollapsed(!_cfg.IsCollapsed)));
@@ -2129,6 +2188,12 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
     {
         if (e.OriginalSource is TextBox)
         {
+            return;
+        }
+        // 待办视图的按键走自己的处理（Delete / Enter / F2 / Ctrl+Z / Alt+↑↓ / Esc）
+        if (IsTodoView)
+        {
+            TodoPreviewKeyDown(e);
             return;
         }
         var selected = SelectedEntries();
@@ -2283,6 +2348,13 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     private void Window_DragEnter(object sender, DragEventArgs e)
     {
+        // 待办视图不接受拖放：文件落进目录也看不见，容易被误以为成功
+        if (IsTodoView)
+        {
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
         if (_draggingOut)
         {
             UpdateSelfDragOver(e);
@@ -2301,6 +2373,13 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     private void Window_DragOver(object sender, DragEventArgs e)
     {
+        // 待办视图不接受拖放：文件落进目录也看不见，容易被误以为成功
+        if (IsTodoView)
+        {
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
         if (_draggingOut)
         {
             UpdateSelfDragOver(e);
@@ -2502,75 +2581,8 @@ public partial class FolderWindow : Window, INotifyPropertyChanged
 
     // ---------------------------------------------------------------- 悬浮滚动条的自动隐藏
 
-    /// The overlay scrollbar is transparent and untouchable until the list scrolls; it fades out again after ~1s idle.
-    private void ItemList_Loaded(object sender, RoutedEventArgs e)
-    {
-        var viewer = _listScroll ??= FindScrollViewer(ItemList);
-        if (viewer == null || ReferenceEquals(viewer, _hookedViewer))
-        {
-            return;
-        }
-        _hookedViewer = viewer;
-        viewer.ScrollChanged += ListScroll_Changed;
-        _vScrollbar = viewer.Template?.FindName("PART_VerticalScrollBar", viewer) as ScrollBar;
-        if (_vScrollbar == null)
-        {
-            return;
-        }
-        _vScrollbar.Opacity = 0;
-        _vScrollbar.IsHitTestVisible = false;
-        // 光标停在滚动条上时保持常显（模板初始不可命中，只有亮出后才可能触发 MouseEnter）
-        _vScrollbar.MouseEnter += (_, _) =>
-        {
-            _scrollbarHovered = true;
-            _scrollbarHideTimer.Stop();
-            FadeScrollbarIn();
-        };
-        _vScrollbar.MouseLeave += (_, _) =>
-        {
-            _scrollbarHovered = false;
-            _scrollbarHideTimer.Start();
-        };
-    }
-
-    private void ListScroll_Changed(object sender, ScrollChangedEventArgs e)
-    {
-        if (e.VerticalChange != 0)
-        {
-            FadeScrollbarIn();
-            _scrollbarHideTimer.Stop();
-            _scrollbarHideTimer.Start();
-        }
-    }
-
-    private void FadeScrollbarIn()
-    {
-        if (_vScrollbar == null || _vScrollbar.Visibility != Visibility.Visible)
-        {
-            return;
-        }
-        _scrollbarShown = true;
-        _vScrollbar.IsHitTestVisible = true;
-        _vScrollbar.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(120)));
-    }
-
-    private void FadeScrollbarOut()
-    {
-        if (_vScrollbar == null || !_scrollbarShown || _scrollbarHovered)
-        {
-            return;
-        }
-        _scrollbarShown = false;
-        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(200));
-        fade.Completed += (_, _) =>
-        {
-            if (!_scrollbarShown && _vScrollbar != null)
-            {
-                _vScrollbar.IsHitTestVisible = false;
-            }
-        };
-        _vScrollbar.BeginAnimation(OpacityProperty, fade);
-    }
+    /// The overlay scrollbar is transparent and untouchable until the list scrolls; it fades out again after ~1s idle (see FloatingScrollbar).
+    private void ItemList_Loaded(object sender, RoutedEventArgs e) => _itemScrollbar.Attach(FindScrollViewer(ItemList));
 
     private void Window_Drop(object sender, DragEventArgs e)
     {

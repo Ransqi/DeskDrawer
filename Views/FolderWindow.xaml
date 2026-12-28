@@ -200,6 +200,195 @@
         </DataTrigger>
       </DataTemplate.Triggers>
     </DataTemplate>
+    <!-- 悬浮滚动条：不占布局宽度，视口不因滚动条出现而变窄（列数稳定，右侧不留空隙） -->
+    <Style x:Key="FloatingScrollViewer" TargetType="ScrollViewer">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollViewer">
+            <Grid Background="{TemplateBinding Background}">
+              <ScrollContentPresenter x:Name="PART_ScrollContentPresenter"
+                                      CanContentScroll="{TemplateBinding CanContentScroll}"
+                                      Content="{TemplateBinding Content}"
+                                      ContentTemplate="{TemplateBinding ContentTemplate}"
+                                      Margin="{TemplateBinding Padding}" />
+              <ScrollBar x:Name="PART_VerticalScrollBar" Orientation="Vertical" HorizontalAlignment="Right"
+                         Cursor="Arrow" Style="{StaticResource ThinScrollBar}"
+                         Opacity="0" IsHitTestVisible="False"
+                         Minimum="0" Maximum="{TemplateBinding ScrollableHeight}"
+                         ViewportSize="{TemplateBinding ViewportHeight}"
+                         Value="{Binding VerticalOffset, Mode=OneWay, RelativeSource={RelativeSource TemplatedParent}}" />
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- ============ 待办视图的复选框：面板不随主题，颜色写死；覆盖 App 级隐式 CheckBox 样式 ============ -->
+    <Style x:Key="TodoCheckBox" TargetType="CheckBox">
+      <Setter Property="Foreground" Value="#F2FFFFFF" />
+      <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Border x:Name="Box" Width="18" Height="18" CornerRadius="4" BorderThickness="1"
+                    Background="#1FFFFFFF" BorderBrush="#80FFFFFF" SnapsToDevicePixels="True">
+              <Path x:Name="Check" Data="M1.2,5 L4.6,8.2 L9.8,1.6" Stroke="#FF1C1C1C" StrokeThickness="1.8"
+                    StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                    Stretch="None" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Box" Property="BorderBrush" Value="#D0FFFFFF" />
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Check" Property="Visibility" Value="Visible" />
+                <Setter TargetName="Box" Property="Background" Value="#FF7EB2F0" />
+                <Setter TargetName="Box" Property="BorderBrush" Value="#FF7EB2F0" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- 待办行行尾的删除按钮：只在行悬停时出现；覆盖 App 级隐式 Button 样式 -->
+    <Style x:Key="TodoDeleteButton" TargetType="Button">
+      <Setter Property="Width" Value="22" />
+      <Setter Property="Height" Value="22" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Foreground" Value="#D0FFFFFF" />
+      <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bd" Background="Transparent" CornerRadius="4">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="#1FFFFFFF" />
+                <Setter Property="Foreground" Value="#FFFFFFFF" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="TodoItemStyle" TargetType="ListBoxItem">
+      <Setter Property="Foreground" Value="#F2FFFFFF" />
+      <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+      <Setter Property="AutomationProperties.Name" Value="{Binding Text}" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="Bd" Background="Transparent" CornerRadius="6" BorderThickness="1"
+                    BorderBrush="Transparent" Margin="4,1,5,1" Padding="0">
+              <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="#14FFFFFF" />
+              </Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="#2A7EB2F0" />
+                <Setter TargetName="Bd" Property="BorderBrush" Value="#5C7EB2F0" />
+              </Trigger>
+              <MultiTrigger>
+                <MultiTrigger.Conditions>
+                  <Condition Property="IsSelected" Value="True" />
+                  <Condition Property="IsMouseOver" Value="True" />
+                </MultiTrigger.Conditions>
+                <Setter TargetName="Bd" Property="Background" Value="#337EB2F0" />
+              </MultiTrigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding IsHidden}" Value="True">
+          <Setter Property="Visibility" Value="Collapsed" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+
+    <!-- ============ 待办视图：一行 = 复选框 + 文字（完成后删除线置灰）+ 工作空间按钮 + 行尾悬停的删除按钮 ============ -->
+    <DataTemplate x:Key="TodoItemTemplate">
+      <Grid Height="34" Background="Transparent">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="30" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <CheckBox Style="{StaticResource TodoCheckBox}" IsChecked="{Binding IsDone, Mode=TwoWay}"
+                  AutomationProperties.Name="完成" AutomationProperties.AutomationId="TodoCheck"
+                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+        <!-- LabelArea 同时承载原地编辑输入框（与图标 / 列表视图的做法一致） -->
+        <Grid x:Name="LabelArea" Grid.Column="1" Margin="0,0,4,0" VerticalAlignment="Center" Background="Transparent">
+          <TextBlock x:Name="TextDisplay" Text="{Binding Text}" TextTrimming="CharacterEllipsis"
+                     FontFamily="{Binding LabelFontFamily, RelativeSource={RelativeSource AncestorType=Window}}"
+                     FontSize="{Binding LabelFontSize, RelativeSource={RelativeSource AncestorType=Window}}"
+                     FontWeight="{Binding LabelFontWeight, RelativeSource={RelativeSource AncestorType=Window}}">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock">
+                <Setter Property="Foreground" Value="#F2FFFFFF" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsDone}" Value="True">
+                    <Setter Property="Foreground" Value="#99FFFFFF" />
+                    <Setter Property="TextDecorations" Value="Strikethrough" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
+          <TextBox x:Name="TodoEditor" Visibility="Collapsed" Height="24" MinHeight="0"
+                   Text="{Binding EditText, UpdateSourceTrigger=PropertyChanged}"
+                   Background="#1FFFFFFF" Foreground="#F2FFFFFF" BorderBrush="#FF7EB2F0" BorderThickness="1"
+                   CaretBrush="#F2FFFFFF" SelectionBrush="#FF0078D4"
+                   FontFamily="{Binding LabelFontFamily, RelativeSource={RelativeSource AncestorType=Window}}"
+                   FontSize="{Binding LabelFontSize, RelativeSource={RelativeSource AncestorType=Window}}"
+                   FontWeight="{Binding LabelFontWeight, RelativeSource={RelativeSource AncestorType=Window}}"
+                   Padding="4,0" VerticalContentAlignment="Center" TextAlignment="Left"
+                   PreviewKeyDown="TodoEditor_PreviewKeyDown" LostKeyboardFocus="TodoEditor_LostKeyboardFocus" />
+        </Grid>
+        <!-- 工作空间按钮：打开与待办同名的文件夹（缺失时先创建，文件夹在面板目录里，随增删改同步）；
+             描边绑定按钮前景色，悬停随 TodoDeleteButton 的触发器一起变亮 -->
+        <Button x:Name="WorkspaceButton" Grid.Column="2" Style="{StaticResource TodoDeleteButton}" Tag="Interactive"
+                ToolTip="打开工作空间" AutomationProperties.Name="打开工作空间" VerticalAlignment="Center"
+                Margin="0,0,3,0" Click="TodoWorkspace_Click">
+          <Path Data="M1.5,12.5 L1.5,3 Q1.5,2.2 2.3,2.2 L5.6,2.2 L7.2,4 L13.7,4 Q14.5,4 14.5,4.8 L14.5,12.5 Q14.5,13.3 13.7,13.3 L2.3,13.3 Q1.5,13.3 1.5,12.5 Z"
+                Width="15" Height="13" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"
+                Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3"
+                StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+        </Button>
+        <Button x:Name="DeleteButton" Grid.Column="3" Content="×" FontSize="14" FontWeight="Bold"
+                Style="{StaticResource TodoDeleteButton}" Tag="Interactive" ToolTip="删除"
+                AutomationProperties.Name="删除待办" Visibility="Collapsed" VerticalAlignment="Center"
+                Click="TodoDelete_Click" />
+      </Grid>
+      <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding IsEditing}" Value="True">
+          <Setter TargetName="TextDisplay" Property="Visibility" Value="Collapsed" />
+          <Setter TargetName="TodoEditor" Property="Visibility" Value="Visible" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+          <Setter TargetName="DeleteButton" Property="Visibility" Value="Visible" />
+        </DataTrigger>
+        <!-- 文字过滤后不剩合法字符的行没有工作空间文件夹，按钮一并隐藏 -->
+        <DataTrigger Binding="{Binding WorkspaceName}" Value="">
+          <Setter TargetName="WorkspaceButton" Property="Visibility" Value="Collapsed" />
+        </DataTrigger>
+      </DataTemplate.Triggers>
+    </DataTemplate>
   </Window.Resources>
 
   <Grid x:Name="Root">
@@ -224,6 +413,9 @@
           <TextBlock x:Name="TitleText" Text="文件夹" Foreground="#F2FFFFFF" FontSize="13" FontWeight="SemiBold"
                      VerticalAlignment="Center" Margin="34,0,68,0" TextTrimming="CharacterEllipsis" />
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,0">
+            <!-- 待办视图的进度「已完成/总数」，占用排序按钮的位置（两者不同时出现） -->
+            <TextBlock x:Name="TodoProgress" Text="0/0" Foreground="#D0FFFFFF" FontSize="12" VerticalAlignment="Center"
+                       Margin="0,0,4,0" Visibility="Collapsed" />
             <!-- 列表视图的排序图标按钮（与 ⋯ 同款尺寸）：A+箭头=按名称，时钟=按修改时间；
                  点一下用默认方向（名称正序 / 时间倒序），再点同一种翻转方向，小箭头指示 ↑正序 ↓倒序 -->
             <StackPanel x:Name="SortButtons" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
@@ -292,31 +484,47 @@
                  LostMouseCapture="ItemList_LostMouseCapture">
           <ListBox.Resources>
             <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBar}" />
-            <!-- 悬浮滚动条：不占布局宽度，视口不因滚动条出现而变窄（列数稳定，右侧不留空隙） -->
-            <Style TargetType="ScrollViewer">
-              <Setter Property="Background" Value="Transparent" />
-              <Setter Property="Template">
-                <Setter.Value>
-                  <ControlTemplate TargetType="ScrollViewer">
-                    <Grid Background="{TemplateBinding Background}">
-                      <ScrollContentPresenter x:Name="PART_ScrollContentPresenter"
-                                              CanContentScroll="{TemplateBinding CanContentScroll}"
-                                              Content="{TemplateBinding Content}"
-                                              ContentTemplate="{TemplateBinding ContentTemplate}"
-                                              Margin="{TemplateBinding Padding}" />
-                      <ScrollBar x:Name="PART_VerticalScrollBar" Orientation="Vertical" HorizontalAlignment="Right"
-                                 Cursor="Arrow" Style="{StaticResource ThinScrollBar}"
-                                 Opacity="0" IsHitTestVisible="False"
-                                 Minimum="0" Maximum="{TemplateBinding ScrollableHeight}"
-                                 ViewportSize="{TemplateBinding ViewportHeight}"
-                                 Value="{Binding VerticalOffset, Mode=OneWay, RelativeSource={RelativeSource TemplatedParent}}" />
-                    </Grid>
-                  </ControlTemplate>
-                </Setter.Value>
-              </Setter>
-            </Style>
+            <Style TargetType="ScrollViewer" BasedOn="{StaticResource FloatingScrollViewer}" />
           </ListBox.Resources>
         </views:DrawerListBox>
+
+        <!-- ============ 待办视图：勾选列表 + 底部固定的新增输入框；与 ItemList 同一单元格、同一留白 ============ -->
+        <Grid x:Name="TodoView" Grid.Row="1" Margin="2,0,3,6" Visibility="Collapsed">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+          <views:DrawerListBox x:Name="TodoList" Grid.Row="0"
+                 Background="Transparent" BorderThickness="0" Padding="0"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                 ScrollViewer.CanContentScroll="False"
+                 SelectionMode="Single" ItemsSource="{Binding TodoItems}"
+                 ItemContainerStyle="{StaticResource TodoItemStyle}"
+                 ItemTemplate="{StaticResource TodoItemTemplate}"
+                 PreviewMouseLeftButtonDown="TodoList_PreviewMouseLeftButtonDown"
+                 PreviewMouseLeftButtonUp="TodoList_PreviewMouseLeftButtonUp"
+                 PreviewMouseMove="TodoList_PreviewMouseMove"
+                 PreviewMouseRightButtonUp="TodoList_PreviewMouseRightButtonUp"
+                 LostMouseCapture="TodoList_LostMouseCapture">
+            <ListBox.Resources>
+              <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBar}" />
+              <Style TargetType="ScrollViewer" BasedOn="{StaticResource FloatingScrollViewer}" />
+            </ListBox.Resources>
+          </views:DrawerListBox>
+          <!-- 新增框：常驻列表下方，回车追加；Tag=Interactive 让鼠标穿透模式下也保持可点 -->
+          <Border x:Name="TodoInputRow" Grid.Row="1" Margin="4,2,6,0" Height="30" CornerRadius="6"
+                  Background="#14FFFFFF" Tag="Interactive">
+            <Grid>
+              <TextBlock x:Name="TodoInputHint" Text="＋ 添加待办" Foreground="#80FFFFFF" FontSize="13"
+                         Margin="8,0" VerticalAlignment="Center" IsHitTestVisible="False" />
+              <TextBox x:Name="TodoInput" Background="Transparent" BorderThickness="0" Foreground="#F2FFFFFF"
+                       CaretBrush="#F2FFFFFF" SelectionBrush="#FF0078D4" MinHeight="0" Height="30" Padding="8,0"
+                       VerticalContentAlignment="Center" FontSize="13"
+                       TextChanged="TodoInput_TextChanged" PreviewKeyDown="TodoInput_PreviewKeyDown" />
+            </Grid>
+          </Border>
+        </Grid>
 
         <!-- 框选多选的选框画在这里：和 ItemList 同一单元格、同一留白，不拦截鼠标 -->
         <Canvas x:Name="BandLayer" Grid.Row="1" Margin="2,0,3,6" IsHitTestVisible="False" ClipToBounds="True">
@@ -342,6 +550,11 @@
                        Margin="0,8,0,0" HorizontalAlignment="Center" />
           </StackPanel>
         </Grid>
+
+        <!-- 待办视图空列表提示 -->
+        <TextBlock x:Name="TodoEmptyHint" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                   Text="在下方输入，回车添加待办" Foreground="#A0FFFFFF" FontSize="13"
+                   IsHitTestVisible="False" Visibility="Collapsed" Margin="0,0,4,4" />
 
         <!-- 绑定目录不存在时的提示 -->
         <Border x:Name="MissingPanel" Grid.Row="0" Grid.RowSpan="2" Background="#F21C1C1C" CornerRadius="13" Visibility="Collapsed">
@@ -417,6 +630,16 @@
             <!-- 空文件夹时显示的文件夹图形 -->
             <Path x:Name="FolderGlyph" Data="M2,14 L2,62 L74,62 L74,22 L40,22 L34,14 Z" Fill="#E6F59E0B"
                   Stretch="Uniform" Width="40" Height="40" />
+            <!-- 待办视图：勾选图标 + 进度，代替文件图标预览 -->
+            <StackPanel x:Name="TodoPreview" Visibility="Collapsed" VerticalAlignment="Center">
+              <Border Width="34" Height="34" CornerRadius="8" Background="#337EB2F0" BorderBrush="#807EB2F0"
+                      BorderThickness="1" HorizontalAlignment="Center">
+                <Path Data="M1.2,7 L5,10.6 L12.8,2.4" Stroke="#FF7EB2F0" StrokeThickness="2" Stretch="None"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <TextBlock x:Name="TodoCount" Text="0/0" Foreground="#F2FFFFFF" FontSize="12" TextAlignment="Center" Margin="0,3,0,0" />
+            </StackPanel>
             <Grid x:Name="PreviewGrid">
               <Grid.RowDefinitions>
                 <RowDefinition Height="16" />

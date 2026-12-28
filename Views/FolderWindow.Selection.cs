@@ -33,7 +33,7 @@ public partial class FolderWindow
 
     /// The user clicked the desktop (the desktop became the foreground): clears the selection, consistent with
     /// Explorer where clicking the desktop clears the icon selection. A mouse gesture holding the capture cannot
-    /// have happened while a desktop click got through, so it is left untouched.
+    /// have happened while a desktop click got through, so it is left untouched. Also clears the to-do rows.
     public void ClearSelection()
     {
         if (_closed || ItemList.IsMouseCaptureWithin)
@@ -42,6 +42,8 @@ public partial class FolderWindow
         }
         _collapseOnUp = null;
         ItemList.SelectedItems.Clear();
+        // TodoList 是单选模式，SelectedItems 集合只读，清空选中要用 SelectedItem
+        TodoList.SelectedItem = null;
     }
 
     /// The files to carry on drag-out = the selected set; falls back to the entry at the press point when the set is empty.

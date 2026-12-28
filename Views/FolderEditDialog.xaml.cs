@@ -34,11 +34,13 @@ public partial class FolderEditDialog : Window
 
     public string DirectoryPath => TxtDir.Text.Trim();
 
-    public static FolderEditDialog? ShowNew(Native.POINT reference)
+    /// Shows the "new" dialog: name + storage directory. todo = the panel starts in the to-do view ("新建待办" title and default name).
+    public static FolderEditDialog? ShowNew(Native.POINT reference, bool todo = false)
     {
-        var dialog = new FolderEditDialog { Title = "新建文件夹" };
-        dialog.TxtName.Text = "新建文件夹";
-        dialog.TxtDir.Text = Path.Combine(App.Host.Settings.DefaultRoot, "新建文件夹");
+        var name = todo ? "新建待办" : "新建文件夹";
+        var dialog = new FolderEditDialog { Title = name };
+        dialog.TxtName.Text = name;
+        dialog.TxtDir.Text = Path.Combine(App.Host.Settings.DefaultRoot, name);
         dialog.FinishSetup();
         DialogPlacement.CenterOn(dialog, reference);
         return dialog.ShowDialog() == true ? dialog : null;

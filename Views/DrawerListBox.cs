@@ -8,7 +8,7 @@ namespace DeskDrawer.Views;
 /// list bounds, which would override the selection the band computes.
 public sealed class DrawerListBox : ListBox
 {
-    /// True while a band-select is running in this list.
+    /// True while a band-select is running in this list, or while a to-do row is being drag-reordered (both keep the base class's capture-triggered auto-scroll off).
     public bool BandActive { get; set; }
 
     protected override void OnIsMouseCapturedChanged(DependencyPropertyChangedEventArgs e)

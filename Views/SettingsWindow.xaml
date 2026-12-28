@@ -87,11 +87,12 @@
       <!-- 桌面上的文件夹 -->
       <GroupBox Header="桌面上的文件夹" Grid.Row="3" Padding="12,8" Margin="0,10,0,0">
         <DockPanel>
-          <UniformGrid Columns="4" DockPanel.Dock="Bottom" Margin="0,8,0,0">
+          <UniformGrid Columns="5" DockPanel.Dock="Bottom" Margin="0,8,0,0">
             <Button Content="新建…" Click="New_Click" Margin="0,0,8,0" />
             <Button Content="编辑…" Click="Edit_Click" Margin="0,0,8,0" />
             <Button Content="定位" Click="Locate_Click" Margin="0,0,8,0" />
-            <Button Content="从桌面移除" Click="Remove_Click" Style="{StaticResource DangerButton}" />
+            <Button Content="从桌面移除" Click="Remove_Click" Style="{StaticResource DangerButton}" Margin="0,0,8,0" />
+            <Button Content="新建待办…" Click="NewTodo_Click" />
           </UniformGrid>
           <ListView x:Name="FolderList" MinHeight="96" SelectionMode="Single"
                     MouseDoubleClick="FolderList_MouseDoubleClick"
@@ -106,6 +107,7 @@
               <GridView>
                 <GridViewColumn Header="名称" DisplayMemberBinding="{Binding Name}" Width="140" />
                 <GridViewColumn Header="存储目录" DisplayMemberBinding="{Binding Directory}" Width="300" />
+                <GridViewColumn Header="视图" DisplayMemberBinding="{Binding ViewModeText}" Width="70" />
                 <GridViewColumn Header="显示模式" DisplayMemberBinding="{Binding ModeText}" Width="90" />
                 <GridViewColumn Header="图标" DisplayMemberBinding="{Binding IconSize}" Width="60" />
               </GridView>

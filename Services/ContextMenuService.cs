@@ -14,6 +14,7 @@ namespace DeskDrawer.Services;
 ///   DesktopBackground\shell\DeskDrawer      -> right-click on the blank area of the desktop
 /// Windows merges DesktopBackground and Directory\Background for the desktop and keeps the DesktopBackground
 /// verb when the same verb key name exists under both, so the desktop only shows its own entry.
+/// The two blank-area roots also get "New folder" / "New to-do" entries for creating panels.
 ///
 /// Cascading submenu layout (the documented pattern, verified on Windows 10):
 ///   <root>                                   MUIVerb = display text, ExtendedSubCommandsKey = path to itself
@@ -98,7 +99,7 @@ public static class ContextMenuService
         var parts = new List<string> { settings.AddToContextMenu ? "on" : "off", exePath };
         foreach (var folder in folders)
         {
-            parts.Add($"{folder.Id}|{folder.Name}|{folder.DropInAction ?? settings.DefaultDropAction}");
+            parts.Add($"{folder.Id}|{folder.Name}|{folder.ViewMode}|{folder.DropInAction ?? settings.DefaultDropAction}");
         }
         return string.Join("\n", parts);
     }
@@ -138,6 +139,11 @@ public static class ContextMenuService
                     for (var i = 0; i < folders.Count; i++)
                     {
                         var folder = folders[i];
+                        // 待办视图的面板不收文件：不进「移动到」列表（序号仍按全部面板取，键名保持稳定）
+                        if (folder.ViewMode == ViewMode.Todo)
+                        {
+                            continue;
+                        }
                         // 键名带序号，子菜单按设置里文件夹列表的顺序显示
                         using var verb = shell.CreateSubKey($"a{i:D3}_{folder.Id}");
                         verb.SetValue("", VerbText(folder.DropInAction ?? settings.DefaultDropAction, folder.Name));
@@ -164,6 +170,11 @@ public static class ContextMenuService
                     newFolder.SetValue("", "新建文件夹…");
                     using var nfCmd = newFolder.CreateSubKey("command");
                     nfCmd.SetValue("", Command(exePath, "--new-folder"));
+
+                    using var newTodo = shell.CreateSubKey("c_newtodo");
+                    newTodo.SetValue("", "新建待办…");
+                    using var ntCmd = newTodo.CreateSubKey("command");
+                    ntCmd.SetValue("", Command(exePath, "--new-todo"));
                 }
 
                 using var toggle = shell.CreateSubKey("d_toggle");

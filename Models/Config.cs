@@ -39,6 +39,9 @@ public enum ViewMode
 
     /// Compact single-column list in name order, like Explorer's list view.
     List,
+
+    /// To-do checklist kept in "待办.md" inside the panel's directory; the directory's files are not shown.
+    Todo,
 }
 
 /// How list view orders its entries; Custom keeps the order after dragging rows around.
@@ -101,7 +104,18 @@ public sealed class FolderConfig
     /// Custom list order, keyed by file name in display sequence. Names missing here (new files) are appended in name order.
     public List<string>? ListOrder { get; set; }
 
+    /// Whether completed to-dos are hidden while the panel is in the to-do view (ViewMode.Todo).
+    public bool HideDoneTodos { get; set; }
+
     public string ModeText => Mode == DisplayMode.ClickThrough ? "鼠标穿透" : "悬浮遮挡";
+
+    /// Display text of the view mode for the settings list.
+    public string ViewModeText => ViewMode switch
+    {
+        ViewMode.List => "列表",
+        ViewMode.Todo => "待办",
+        _ => "图标",
+    };
 }
 
 public sealed class AppSettings

@@ -250,6 +250,12 @@ public partial class SettingsWindow : Window
         RefreshList();
     }
 
+    private void NewTodo_Click(object sender, RoutedEventArgs e)
+    {
+        App.Host.NewTodoDialog();
+        RefreshList();
+    }
+
     private void Edit_Click(object sender, RoutedEventArgs e)
     {
         var cfg = SelectedFolder;
