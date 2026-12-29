@@ -137,8 +137,8 @@ The tray menu's "New to-do…", the "New to-do…" button in Settings under "Fol
 | Click a row | Selects it (single selection) |
 | Click the text of the selected row again / double-click the text / F2 / Enter | Edit in place: Enter commits and selects the next row (from the last row it jumps to the add box), Esc cancels, losing focus commits; committing empty text deletes the item |
 | Type in the add box and press Enter | Appends to the end, clears the box, and keeps focus there so you can keep typing; Esc clears it and returns to the list |
-| Delete / "Delete" in a row's context menu / the "×" that appears at the end of a hovered row | Deletes the selected row |
-| Click the folder icon at the end of a row (workspace) | Opens the folder named after the item in Explorer (it lives in the drawer folder; a missing one is created first, then opened) |
+| Delete / "Delete" in a row's context menu / the "×" that appears next to the folder icon on a hovered row | Deletes the selected row |
+| Click the folder icon pinned at the end of a row (workspace) | Opens the folder named after the item in Explorer (it lives in the drawer folder; a missing one is created first, then opened) |
 | Ctrl + Z | Undo the most recent delete or "Clear completed" |
 | Hold a row and drag | Reorder: an insertion line shows the drop position, with auto-scrolling near the top / bottom edges; the order is written back to the file |
 | Alt + ↑ / Alt + ↓, "Move up / Move down" in a row's context menu | Move the selected row |
