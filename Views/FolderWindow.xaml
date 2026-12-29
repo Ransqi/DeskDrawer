@@ -345,7 +345,7 @@
       </Style.Triggers>
     </Style>
 
-    <!-- ============ 待办视图：一行 = 复选框 + 文字（完成后删除线置灰）+ 工作空间按钮 + 行尾悬停的删除按钮 ============ -->
+    <!-- ============ 待办视图：一行 = 复选框 + 文字（完成后删除线置灰）+ 悬停显形的删除按钮（Hidden 常驻占位在文件夹左侧，零位移）+ 固定最右的工作空间按钮 ============ -->
     <DataTemplate x:Key="TodoItemTemplate">
       <Grid Height="34" Background="Transparent">
         <Grid.ColumnDefinitions>
@@ -386,20 +386,22 @@
                    Padding="4,0" VerticalContentAlignment="Center" TextAlignment="Left"
                    PreviewKeyDown="TodoEditor_PreviewKeyDown" LostKeyboardFocus="TodoEditor_LostKeyboardFocus" />
         </Grid>
-        <!-- 工作空间按钮：打开与待办同名的文件夹（缺失时先创建，文件夹在面板目录里，随增删改同步）；
+        <!-- 删除按钮：常驻占位（Hidden 保留槽位、不可命中），悬停行时显形——出现 / 消失只是可见性切换，
+             不改变布局，文字与文件夹按钮都不会位移；位置固定在工作空间按钮左侧 -->
+        <Button x:Name="DeleteButton" Grid.Column="2" Content="×" FontSize="14" FontWeight="Bold"
+                Style="{StaticResource TodoDeleteButton}" Tag="Interactive" ToolTip="删除"
+                AutomationProperties.Name="删除待办" Visibility="Hidden" VerticalAlignment="Center"
+                Margin="0,0,3,0" Click="TodoDelete_Click" />
+        <!-- 工作空间按钮：打开与待办同名的文件夹（缺失时先创建，文件夹在面板目录里，随增删改同步），固定在行尾最右；
              描边绑定按钮前景色，悬停随 TodoDeleteButton 的触发器一起变亮 -->
-        <Button x:Name="WorkspaceButton" Grid.Column="2" Style="{StaticResource TodoDeleteButton}" Tag="Interactive"
+        <Button x:Name="WorkspaceButton" Grid.Column="3" Style="{StaticResource TodoDeleteButton}" Tag="Interactive"
                 ToolTip="打开工作空间" AutomationProperties.Name="打开工作空间" VerticalAlignment="Center"
-                Margin="0,0,3,0" Click="TodoWorkspace_Click">
+                Click="TodoWorkspace_Click">
           <Path Data="M1.5,12.5 L1.5,3 Q1.5,2.2 2.3,2.2 L5.6,2.2 L7.2,4 L13.7,4 Q14.5,4 14.5,4.8 L14.5,12.5 Q14.5,13.3 13.7,13.3 L2.3,13.3 Q1.5,13.3 1.5,12.5 Z"
                 Width="15" Height="13" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"
                 Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3"
                 StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
         </Button>
-        <Button x:Name="DeleteButton" Grid.Column="3" Content="×" FontSize="14" FontWeight="Bold"
-                Style="{StaticResource TodoDeleteButton}" Tag="Interactive" ToolTip="删除"
-                AutomationProperties.Name="删除待办" Visibility="Collapsed" VerticalAlignment="Center"
-                Click="TodoDelete_Click" />
       </Grid>
       <DataTemplate.Triggers>
         <DataTrigger Binding="{Binding IsEditing}" Value="True">
